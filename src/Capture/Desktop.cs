@@ -17,17 +17,15 @@ internal static class Desktop
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, in int value, int size);
-    public static void DarkTitle(IntPtr hwnd)
+    public static void DarkTitle(IntPtr hwnd, bool dark = true)
     {
-        int yes = 1;
+        int yes = dark ? 1 : 0;
         if (DwmSetWindowAttribute(hwnd, 20, in yes, 4) != 0) DwmSetWindowAttribute(hwnd, 19, in yes, 4);
     }
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out Bounds rect, int size);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
-    [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint key);
-    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     public static void Transparent(IntPtr hwnd)
     {
         const long transparent = 0x20, tool = 0x80, noActivate = 0x08000000, layered = 0x80000;

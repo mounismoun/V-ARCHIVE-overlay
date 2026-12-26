@@ -17,17 +17,12 @@ internal static partial class Program
         try { a(); } catch (T) { assertions++; return; }
         throw new Exception("Expected " + typeof(T).Name);
     }
-    private sealed class MockVault : IVault
-    {
-        public string? Load(int id, bool readOnly = false) => readOnly ? null : "fixture-key-not-real";
-        public void Put(int id, string token, bool readOnly = false) => throw new NotSupportedException();
-        public void Remove(int id, bool readOnly = false) => throw new NotSupportedException();
-    }
     private sealed class Fake : HttpMessageHandler
     {
         public decimal? Best;
         public bool Combo, Wrong, Timeout, NoUpdate, AuthFail, Throttled;
-        public int Posts;
+        public int Posts, BadButton;
+        public List<int> GetButtons = [];
         public string Body = "", Path = "";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -36,9 +31,12 @@ internal static partial class Program
             if (request.Method == HttpMethod.Get)
             {
                 Check(!request.Headers.Contains("Authorization"), "private token in GET");
+                int button = int.Parse(request.RequestUri!.AbsolutePath.Split('/').Last());
+                GetButtons.Add(button);
+                if (button == BadButton) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
                 if (Throttled) return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
                 RemoteRecord[] records = Best is decimal score ? [new RemoteRecord(0, "NM", score, Combo, null)] : [];
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Format.Encode(new RemoteSet(true, Wrong ? 8 : 7, "fixture", 6, records.Length, records))) };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Format.Encode(new RemoteSet(true, Wrong ? 8 : 7, "fixture", button, records.Length, records))) };
             }
             Check(request.Headers.GetValues("Authorization").Single() == "fixture-key-not-real" && Path == "/client/open/7/score", "token header");
             Posts++;
@@ -111,106 +109,146 @@ internal static partial class Program
         var end = new Tracker();
         var final = b with { Ended = true, Trusted = false };
         end.Observe(battle, final, 0); end.Observe(battle, final, 350);
-        Check(end.Observe(battle, final, 700).Single().Trusted == false, "manual confirmation for versus");
-        Check(end.Observe(battle, final with { Round = 2 }, 1100).Count == 0, "avoid duplicate when round changes");
+        Check(end.Observe(battle, final, 700).Count == 0, "MC effect alone cannot close a round");
+        Check(end.Observe(battle, final with { Round = 2 }, 1100).Count == 0, "first transition sample");
+        Check(end.Observe(battle, final with { Round = 2 }, 1400).Single() is { Round: 1, Trusted: false }, "preserve unresolved round");
         Check(end.Flush()?.Round == 2, "pending round");
+        RoundChecks();
+        BattleChecks(db);
+        StorageChecks(sample,db);
         MatchChecks(sample);
         ProfileChecks();
         JacketChecks(sample, db).GetAwaiter().GetResult();
         Transactions(sample, db).GetAwaiter().GetResult();
         Console.WriteLine($"PASS {assertions} core, persistence, API and state checks. External calls: 0");
     }
-    static async Task Transactions(Play sample, Catalog db)
+    static async Task Transactions(Play sample,Catalog db)
     {
-        var prefs = new Preferences { Nick = "fixture", UserNo = 7, AutoUpload = true };
-        var folder = Path.Combine(Path.GetTempPath(), "VTrackTests-" + Guid.NewGuid().ToString("N"));
+        var prefs = new Preferences { Nick = "fixture", UserNo = 7 };
+        string folder = Scratch();
         try
         {
+            var mock = new Fake();
+            using var api = new Api(mock);
             using (var store = new Store(folder))
             {
+                var vault = new Vault(store);
+                var connect = new Sync(store,api,vault);
+                string file = Path.Combine(folder,"account.txt");
+                File.WriteAllText(file,"7\nfixture-key-not-real");
+                mock.Wrong = true;
+                try { await connect.Connect("fixture",Vault.ReadFile(file),default); throw new Exception("mismatched account accepted"); }
+                catch (ApiFailure e) { Check(e.Auth && store.Settings.Profile == 0 && vault.Load(7) == null,"mismatched credentials leave no account"); }
+                mock.Wrong = false;
+                var linked = await connect.Connect("fixture",Vault.ReadFile(file),default);
+                File.Delete(file);
+                Check(linked.Profile == 7 && mock.Posts == 0 && vault.Load(7) == "fixture-key-not-real","one-time import");
+                store.Dark = true;
+                mock.GetButtons.Clear();
+                mock.BadButton = 5;
+                var partial = await connect.Refresh(prefs,true,default);
+                Check(partial.Failed.SequenceEqual([5]) && mock.GetButtons.SequenceEqual(Format.Buttons) &&
+                    store.Synced(7,8) != null && store.Synced(7,5) == null,"full sync continues after one failure");
+                mock.GetButtons.Clear(); mock.BadButton = 0;
+                await connect.Refresh(prefs,true,default,partial.Failed);
+                Check(mock.GetButtons.SequenceEqual([5]) && store.Synced(7,5) != null,"retry missing buttons only");
                 var p = sample with { SourceId = "1" };
-                store.Settings = prefs;
-                store.Save(p, db, false, true);
-                Check(store.Save(p, db, false, true) == null, "duplicate");
-                Check(store.Save(p with { Id = "2" }, db, false, false) == null, "duplicate import");
-                Check(store.Take(8, true) == null && store.Take(7, false) == null, "profile and auto gates");
-                Check(store.Take(7, true) != null, "queue");
+                store.Save(p,db,false,true);
+                Check(store.Save(p,db,false,true) == null && store.Save(p with { Id="2" },db,false,true) == null,"id and image dedup");
+                Check(store.Take(8) == null && store.Take(7) != null && store.Take(7) == null,"exclusive queue lease by user");
                 store.MarkPost(p.Id);
             }
             using var s = new Store(folder);
-            Check(s.Counts(7) == (1, 0, 1) && s.Recent(7)[0].Status == States.Recheck, "reopen recovery");
-            var mock = new Fake { Best = 99.58m, Combo = true };
-            using var api = new Api(mock);
-            var sync = new Sync(s, api, new MockVault());
-            await sync.ProcessOne(prefs, db, default);
-            Check(mock.Path.Contains("title=0") && mock.Posts == 0 && s.Counts(7).Pending == 0, "read before retry");
-            s.Merge(new RemoteSet(true, 7, "fixture", 6, 0, []));
-            mock.Best = null;
+            var keys = new Vault(s);
+            Check(s.Dark && keys.Load(7) == "fixture-key-not-real" && s.Backup == null,"DPAPI round trip and persisted theme");
+            s.SaveKey(8,s.ProtectedKey(7)!);
+            Check(keys.Load(8) == null,"protected key bound to account");
+            Check(s.Counts(7) == (1,0,1) && s.Recent(7)[0].Status == States.Checking,"lost response recovery");
+            mock.Best = 99.58m; mock.Combo = true;
+            var sync = new Sync(s,api,keys);
+            await sync.ProcessOne(prefs,db,default);
+            Check(mock.Path.Contains("title=0") && mock.Posts == 0 && s.Counts(7).Pending == 0 &&
+                s.Get(sample.Id)?.Status == States.Manual,"read only after possible submission");
+            s.Merge(new RemoteSet(true,7,"fixture",6,0,[])); mock.Best = null;
             Play Next(string id) => sample with { Id = id, Session = "test" };
-            Check(s.Save(new Play { Profile = 7 }, db, true, true) == null, "no blank review row");
-            var liveRound = Next("round") with { MatchId = "match", Round = 1, Side = 1, Left = new("me", 9957, 1), Mc = false, Ended = false };
-            s.Save(liveRound, db, true, true);
-            var advance = liveRound with { Ended = true };
-            Check(s.Save(advance, db, true, true)?.Play is { Ended:true, Rate:9957 } && s.Counts(7).Review == 1, "advance updates pending round");
-            var summary = liveRound with { Id = "final", Ended = true, Rate = null, Left = new("", null, null, Raw: 995750), Right = new("", null, null, Raw: 991020) };
-            s.Save(summary, db, true, true);
-            Check(s.Get("round")?.Play is { Rate: 9957, Ended: true, Raw: 995750 } && s.Get("final") == null, "summary enriched one row");
-            Check(s.Save(summary, db, true, true) == null && s.Counts(7).Review == 1, "summary dedup");
-            s.Delete("round", 7);
-            s.Save(Next("versus") with { Round = 1, Side = 2 }, db, false, true);
-            Check(s.Get("versus")!.Status == States.Local && s.Counts(7).Pending == 0, "never auto-post a normal judge battle");
-            s.Save(Next("filtered"), db, false, true);
-            s.Settings = prefs with { Buttons = [4] };
-            await sync.ProcessOne(prefs, db, default);
-            Check(s.Get("filtered")!.Status == States.Local && mock.Posts == 0, "deselected button blocked before post");
-            s.Settings = prefs;
-            s.Save(Next("3"), db, false, true);
-            await sync.ProcessOne(prefs, db, default);
-            Check(mock.Posts == 1 && s.Get("3")!.Status == States.Posted && s.Remote(sample)?.Rate == 9957, "upload and refresh");
-            s.Save(Next("4") with { Rate = 9991, Mc = false }, db, false, true);
-            await sync.ProcessOne(prefs, db, default);
-            Check(mock.Posts == 1 && s.Get("4")!.Status == States.Manual, "protect existing MC");
-            s.Save(Next("5") with { Rate = 9992, Judge = "HD" }, db, false, true);
-            Check(s.Get("5")!.Status == States.Local, "special judge");
-            s.Save(Next("6") with { Rate = 9993, Source = "file", Trusted = false }, db, true, true);
-            Check(s.Get("6")!.Status == States.Review, "file review");
-            s.Save(Next("6") with { Reviewed = true }, db, false, false, true);
-            Check(s.Get("6")!.Status == States.Local, "manual review");
+            Check(s.Save(new Play { Profile = 7 },db,true,true) == null,"no blank review row");
+            var live = Next("round") with { MatchId="match",Round=1,Side=1,Left=new("me",9957,1),Mc=false,Ended=false };
+            s.Save(live,db,true,true);
+            Check(s.Save(live with { Ended=true },db,true,true)?.Play is { Ended:true,Rate:9957 } && s.Counts(7).Review == 1,"update pending round");
+            var summary = live with { Id="final",Ended=true,Rate=null,Left=new("",null,null,Raw:995750),Right=new("",null,null,Raw:991020) };
+            s.Save(summary,db,true,true);
+            Check(s.Get("round")?.Play is { Rate:9957,Ended:true,Raw:995750 } && s.Get("final")==null,"summary enriches one row");
+            Check(s.Save(summary,db,true,true) == null && s.Counts(7).Review == 1,"summary dedup");
+            s.Exclude("round",7);
+            s.Save(Next("versus") with { Round=1,Side=2 },db,false,true);
+            Check(s.Get("versus")!.Status == States.Local && s.Counts(7).Pending == 0,"unverified battle blocked");
+            s.Save(Next("3"),db,false,true);
+            await sync.ProcessOne(prefs,db,default);
+            Check(mock.Posts == 1 && s.Get("3")!.Status == States.Posted,"upload success");
+            Check(s.Remote(sample) == new Best(sample.Rate!.Value,true),"acknowledged update refreshes the right baseline immediately");
+            s.Save(Next("4") with { Rate = 9991,Mc = false },db,false,true);
+            await sync.ProcessOne(prefs,db,default);
+            Check(mock.Posts == 1 && s.Get("4")!.Status == States.Manual,"protect existing MC");
+            mock.NoUpdate = true;
+            s.Save(Next("lower") with { Rate=9700,Mc=false },db,false,true);
+            await sync.ProcessOne(prefs,db,default);
+            Check(mock.Posts == 2 && s.Get("lower")?.Status == States.Unchanged,"lower score still submitted");
+            foreach (string judge in new[] { "HD","MX" })
+            {
+                var special = Next(judge) with { Rate=9992,Judge=judge };
+                s.Save(special,db,false,true);
+                Check(s.Get(judge)!.Status == States.Pending && s.Get(judge)!.Play.Prior == null,"independent special judge");
+                await sync.ProcessOne(prefs,db,default);
+                Check(s.Get(judge)!.Status == States.Unchanged && Format.Decode<ScoreRequest>(mock.Body).Judge == judge,"actual judge sent");
+            }
+            mock.NoUpdate = false;
+            var filePlay = Next("6") with { Rate=9993,Source="file",Trusted=false };
+            s.Save(filePlay,db,true,true);
+            Check(s.Get("6")!.Status == States.Review,"file review");
+            Throws<InvalidDataException>(() => s.Save(filePlay with { Rate=10000,Reviewed=true },db,false,true,true));
+            Check(s.Correct("6",7,db,db.Get(0)!,6,"NM")?.Status == States.Local &&
+                s.Correct("6",7,db,db.Get(0)!,6,"NM") == null && s.Counts(7).Pending == 0,"manual correction only once and local");
+            Check(s.Local(Next("local"))?.Rate != 9993,"manual results excluded from baseline");
             mock.Wrong = true;
-            s.Save(Next("7") with { Rate = 9994 }, db, false, true);
-            await sync.ProcessOne(prefs, db, default);
-            Check(mock.Posts == 1 && !s.Settings.AutoUpload, "wrong account");
-            mock.Wrong = false; s.Settings = prefs;
+            s.Save(Next("7") with { Rate=9994 },db,false,true);
+            await sync.ProcessOne(prefs,db,default);
+            Check(mock.Posts == 4 && s.NeedsKey(7) && s.Counts(7).Pending == 1,"wrong account halted without losing job");
+            mock.Wrong = false; s.Activate(prefs);
+            await sync.ProcessOne(prefs,db,default);
+            Check(mock.Posts == 5 && s.Get("7")?.Status == States.Posted,"reconnected account resumes");
             mock.Timeout = true;
-            s.Save(Next("8") with { Rate = 9995 }, db, false, true);
-            await sync.ProcessOne(prefs, db, default);
-            Check(mock.Posts == 2 && s.Get("8")!.Status == States.Recheck, "lost response");
-            s.Finish("8", States.Recheck, "", 0);
-            await sync.ProcessOne(prefs, db, default);
-            Check(mock.Posts == 2 && s.Counts(7).Pending == 0, "re-read after timeout");
+            s.Save(Next("8") with { Rate=9995 },db,false,true);
+            await sync.ProcessOne(prefs,db,default);
+            Check(mock.Posts == 6 && s.Get("8")!.Status == States.Checking,"lost response");
+            s.Finish("8",States.Checking,"",0);
+            await sync.ProcessOne(prefs,db,default);
+            Check(mock.Posts == 6 && s.Counts(7).Pending == 0 && s.Get("8")!.Status == States.Manual,"re-read after timeout");
             mock.Timeout = false; mock.Throttled = true;
-            s.Save(Next("9") with { Rate = 9996 }, db, false, true);
-            await sync.ProcessOne(prefs, db, default);
-            Check(s.Get("9")!.Attempts == 1, "429 backoff");
-            s.Delete("9", 7);
+            s.Save(Next("9") with { Rate=9996 },db,false,true);
+            await sync.ProcessOne(prefs,db,default);
+            Check(s.Get("9")!.Attempts == 1 && s.Get("9")!.Status == States.Pending,"429 backoff");
+            s.Delete("9",7);
+            sync = new Sync(s,api,keys);
             mock.Throttled = false; mock.AuthFail = true;
-            s.Save(Next("10") with { Rate = 9998 }, db, false, true);
-            s.Save(Next("11") with { Rate = 9999 }, db, false, true);
-            await sync.ProcessOne(prefs, db, default);
-            Check(!s.Settings.AutoUpload && s.Get("10")!.Status == States.Error, "auth failure");
-            Check(s.Get("11")!.Status == States.Error && s.Counts(7).Pending == 0, "stop all jobs for failed account");
-            mock.AuthFail = false; mock.NoUpdate = true;
-            s.Settings = prefs;
-            s.Enqueue("5", 7);
-            await sync.ProcessOne(prefs, db, default);
-            Check(s.Get("5")!.Status == States.Unchanged && mock.Body.Contains("\"judge\":\"HD\""), "unchanged special judge");
+            s.Save(Next("10") with { Rate=9998 },db,false,true);
+            s.Save(Next("11") with { Rate=9999 },db,false,true);
+            await sync.ProcessOne(prefs,db,default);
+            Check(s.NeedsKey(7) && s.Get("10")!.Status == States.Error,"auth failure");
+            Check(s.Get("11")!.Status == States.Error && s.Counts(7).Pending == 2,"hold all jobs for failed account");
+            mock.AuthFail = false;
+            s.Activate(prefs);
+            await sync.ProcessOne(prefs,db,default); await sync.ProcessOne(prefs,db,default);
+            Check(s.Counts(7).Pending == 0 && s.Get("11")!.Status == States.Posted,"reauthenticate held jobs");
             s.Dispose();
-            Check(!File.ReadAllText(Path.Combine(folder, "vtrack.db")).Contains("fixture-key-not-real"), "credential persisted");
+            Check(!File.ReadAllText(Path.Combine(folder,"vtrack.db")).Contains("fixture-key-not-real"),"no plaintext credentials in DB");
         }
-        finally
-        {
-            foreach (string filename in new[] { "vtrack.db", "vtrack.db-shm", "vtrack.db-wal" }) File.Delete(Path.Combine(folder, filename));
-            if (Directory.Exists(folder)) Directory.Delete(folder, false);
-        }
+        finally { Clean(folder); }
+    }
+    static string Scratch() => Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"VTrackTests-" + Guid.NewGuid().ToString("N"))).FullName;
+    static void Clean(string folder)
+    {
+        var info = new DirectoryInfo(folder);
+        if (info.Exists && info.Name.StartsWith("VTrackTests-") && info.Parent!.FullName == new DirectoryInfo(Path.GetTempPath()).FullName.TrimEnd(Path.DirectorySeparatorChar))
+            info.Delete(true);
     }
 }

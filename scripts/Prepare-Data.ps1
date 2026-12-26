@@ -23,4 +23,11 @@ if (-not (Test-Path -LiteralPath $db)) {
     if ($songs.Count -lt 100 -or !$songs[0].name) { throw "Unexpected response from V-ARCHIVE." }
     Move-Item -LiteralPath "$db.tmp" -Destination $db -Force
 }
+$packs = Join-Path $folder 'dlcs.json'
+if (-not (Test-Path -LiteralPath $packs)) {
+    Invoke-WebRequest -Uri 'https://v-archive.net/db/dlcs.json' -OutFile "$packs.tmp" -TimeoutSec 30 -UseBasicParsing
+    $list = Get-Content -Raw -Encoding utf8 -LiteralPath "$packs.tmp" | ConvertFrom-Json
+    if ($list.Count -lt 10 -or !$list[0].dlcCode -or !$list[0].dlcName) { throw "Unexpected DLC response from V-ARCHIVE." }
+    Move-Item -LiteralPath "$packs.tmp" -Destination $packs -Force
+}
 Write-Output 'VTrack local data ready.'

@@ -13,6 +13,8 @@ dist/
 *.local.json
 src/Data/*.onnx
 src/Data/songs.json
+src/Data/dlcs.json
+*_wpftmp.csproj
 **/screenshots/
 **/review/
 *.tmp
@@ -21,6 +23,7 @@ src/Data/songs.json
 *.png
 !docs/vtrack-history.png
 !docs/vtrack-overlay.png
+!docs/vtrack-growth.png
 *.bmp
 *.webp
 *.sqlite*

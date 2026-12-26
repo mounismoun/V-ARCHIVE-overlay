@@ -1,247 +1,455 @@
 <Window x:Class="VTrack.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="VTrack  ·  DJMAX 플레이 기록" Width="1120" Height="768" MinWidth="940" MinHeight="590"
-        WindowStartupLocation="CenterScreen" Style="{StaticResource Shell}" AllowDrop="True" Drop="OnDrop">
+ xmlns:ui="clr-namespace:VTrack.Ui" Style="{StaticResource Shell}" Title="VTrack" Width="1240" Height="800"
+ MinWidth="760" MinHeight="500" WindowStartupLocation="CenterScreen">
  <Window.Resources>
-  <Style TargetType="ListBoxItem">
-   <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-   <Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
-    <Border Background="Transparent" Name="Item" Padding="18,0" CornerRadius="6"><ContentPresenter/></Border>
-    <ControlTemplate.Triggers>
-     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Item" Property="Background" Value="#1C2535"/></Trigger>
-     <Trigger Property="IsSelected" Value="True"><Setter TargetName="Item" Property="Background" Value="#203141"/></Trigger>
-    </ControlTemplate.Triggers>
-   </ControlTemplate></Setter.Value></Setter>
-  </Style>
- </Window.Resources>
- <Grid Background="{StaticResource Bg}">
-  <Grid.RowDefinitions><RowDefinition Height="76"/><RowDefinition/><RowDefinition Height="42"/></Grid.RowDefinitions>
-  <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Background="#10141E">
-   <DockPanel Margin="28,0">
-    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,36,0">
-     <Path Data="M 0,0 L 9,0 15,20 27,0 36,0 18,31 10,31 Z M 14,0 L 22,0 16,10 Z" Fill="{StaticResource Mint}" VerticalAlignment="Center"/>
-     <TextBlock Text="VTrack" FontWeight="Bold" FontSize="23" Margin="9,-2,0,0"/>
+  <Style x:Key="PanelTitle" TargetType="TextBlock" BasedOn="{StaticResource Title}"><Setter Property="FontSize" Value="19"/></Style>
+  <Style x:Key="SettingName" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/><Setter Property="Width" Value="164"/><Setter Property="VerticalAlignment" Value="Top"/><Setter Property="Margin" Value="0,5,0,0"/></Style>
+  <Style x:Key="Seg" TargetType="Border"><Setter Property="CornerRadius" Value="6"/><Setter Property="Background" Value="{DynamicResource Nav}"/><Setter Property="Padding" Value="3"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+  <Style x:Key="Modal" TargetType="Border"><Setter Property="Background" Value="{DynamicResource Bg}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="10"/><Setter Property="Padding" Value="30"/><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+  <DataTemplate x:Key="MiniRecord">
+   <Grid Margin="9,7">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="50"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Border Background="{DynamicResource Selected}" Width="42" Height="42" HorizontalAlignment="Left" CornerRadius="4"><Image Source="{Binding Jacket}"/></Border>
+    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" ToolTip="{Binding Info}"/>
+     <TextBlock Text="{Binding FullChart}" Style="{StaticResource Hint}" Margin="0,3,0,0"/>
     </StackPanel>
-    <Button DockPanel.Dock="Right" Name="Toggle" Click="ToggleClick" VerticalAlignment="Center" Padding="16,9">
-     <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" x:Name="MonitorIcon" Margin="0,0,8,0"/><TextBlock Name="MonitorText" Text="감지 시작"/></StackPanel>
-    </Button>
-    <StackPanel Orientation="Horizontal">
-     <RadioButton Name="HomeTab" Style="{StaticResource Nav}" Tag="&#xE9F9;" IsChecked="True" Content="플레이 기록" Checked="Navigate"/>
-     <RadioButton Name="ReviewTab" Style="{StaticResource Nav}" Tag="&#xE715;" Content="검토함" Checked="Navigate"/>
-     <RadioButton Name="ScanTab" Style="{StaticResource Nav}" Tag="&#xE722;" Content="화면 인식" Checked="Navigate"/>
-     <RadioButton Name="OptionsTab" Style="{StaticResource Nav}" Tag="&#xE713;" Content="설정" Checked="Navigate"/>
-    </StackPanel>
-   </DockPanel>
-  </Border>
-  <Grid Grid.Row="1" Margin="28,22,28,20">
-   <Grid x:Name="HistoryPage">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-    <Grid x:Name="Hero" Height="168">
-     <Grid.ColumnDefinitions><ColumnDefinition Width="1.45*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-     <Border CornerRadius="15" BorderThickness="1" BorderBrush="#28474D">
-      <Border.Background><LinearGradientBrush StartPoint="0,0.3" EndPoint="1,0.7"><GradientStop Color="#17242E"/><GradientStop Color="#123338" Offset="1"/></LinearGradientBrush></Border.Background>
-      <Grid ClipToBounds="True">
-       <Path Fill="#0E65F5D0" Data="M 56,0 L 110,0 36,168 0,168 Z M 137,0 L 180,0 106,168 63,168 Z M 203,0 L 235,0 161,168 129,168 Z M 250,0" HorizontalAlignment="Right"/>
-       <Path Stroke="#455AEBC9" StrokeThickness="2" Margin="0,0,0,18" VerticalAlignment="Bottom" HorizontalAlignment="Right" Data="M 0,58 L 18,58 28,44 41,44 55,54 81,54 98,16 110,72 131,0 146,54 158,31 170,46 180,46 192,38 215,38"/>
-       <DockPanel Margin="24,0,24,0">
-       <Image x:Name="HeroJacket" Style="{StaticResource Jacket}" Width="104" Height="104" Margin="0,0,20,0">
-        <Image.Clip><RectangleGeometry Rect="0,0,104,104" RadiusX="8" RadiusY="8"/></Image.Clip>
-       </Image>
-       <StackPanel VerticalAlignment="Center">
-        <StackPanel Orientation="Horizontal">
-         <Ellipse Height="7" Width="7" x:Name="BadgeDot" Fill="{StaticResource Mint}" Margin="0,0,9,0"/>
-         <TextBlock Name="HeroTag" FontWeight="SemiBold" Foreground="{StaticResource Mint}" Text="최근 플레이"/>
-        </StackPanel>
-        <TextBlock x:Name="HeroTitle" Text="플레이를 기다리고 있어요" TextTrimming="CharacterEllipsis" FontSize="25" FontWeight="Bold" Margin="0,12,36,4"/>
-        <StackPanel Orientation="Horizontal" Name="ScoreLine">
-         <TextBlock Name="HeroScore" FontSize="26" FontWeight="SemiBold"/>
-         <TextBlock Name="HeroDiff" Foreground="{StaticResource Mint}" Margin="10,4,0,0" FontWeight="SemiBold"/>
-        </StackPanel>
-        <TextBlock x:Name="HeroSub" Foreground="#BDCCD2" Margin="0,5,0,0" TextWrapping="Wrap" LineHeight="23"/>
-       </StackPanel>
-       </DockPanel>
-      </Grid>
-     </Border>
-     <Border Grid.Column="2" Style="{StaticResource Card}" Padding="22,16">
-      <Grid>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <DockPanel><TextBlock Text="이번 세션" FontWeight="SemiBold"/><TextBlock x:Name="SessionTime" Style="{StaticResource Hint}" HorizontalAlignment="Right"/></DockPanel>
-       <UniformGrid Rows="1" Grid.Row="1" VerticalAlignment="Center">
-        <StackPanel><TextBlock Text="플레이" Style="{StaticResource Hint}"/><TextBlock Name="PlayCount" Style="{StaticResource Stat}"/></StackPanel>
-        <StackPanel><TextBlock Text="기록 갱신" Style="{StaticResource Hint}"/><TextBlock Name="BestCount" Style="{StaticResource Stat}" Foreground="{StaticResource Mint}"/></StackPanel>
-        <StackPanel><TextBlock Text="MAX COMBO" Style="{StaticResource Hint}"/><TextBlock Name="ComboCount" Style="{StaticResource Stat}" Foreground="{StaticResource Blue}"/></StackPanel>
-       </UniformGrid>
-       <TextBlock Grid.Row="2" Style="{StaticResource Hint}" Name="PlaySummary"/>
-      </Grid>
-     </Border>
-    </Grid>
-    <Grid Grid.Row="1" Margin="0,20,0,14" Name="Toolbar">
-     <StackPanel Orientation="Horizontal">
-      <TextBlock Style="{StaticResource H2}" Name="ListTitle" Text="플레이 기록"/>
-      <TextBlock Name="ListCount" Margin="9,0,0,0" Foreground="{StaticResource Secondary}"/>
-     </StackPanel>
-     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-      <CheckBox Name="ShowEmpty" Content="빈 항목 포함" Visibility="Collapsed" Click="ShowEmptyClick" Margin="0,0,10,0"/>
-      <ComboBox Name="Filter" Width="100" SelectionChanged="FilterChanged"/>
-      <Grid Margin="10,0" Width="185">
-       <TextBox Name="Search" TextChanged="SearchChanged"/>
-       <TextBlock Style="{StaticResource Hint}" IsHitTestVisible="False" Name="Placeholder" Text="곡명 검색" Margin="12,0"/>
-      </Grid>
-      <Button Name="AddButton" Click="AddClick" Content="직접 입력" Margin="0,0,10,0"/>
-      <Button Click="ImportClick" Content="이미지 열기" Style="{StaticResource Action}"/>
-     </StackPanel>
-    </Grid>
-    <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
-     <Grid>
-      <Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition/></Grid.RowDefinitions>
-      <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
-       <Grid Margin="18,0,35,0" TextElement.Foreground="{StaticResource Secondary}" TextElement.FontSize="12">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="102"/><ColumnDefinition/><ColumnDefinition Width="132"/><ColumnDefinition Width="102"/><ColumnDefinition Width="101"/><ColumnDefinition Width="126"/><ColumnDefinition Width="116"/></Grid.ColumnDefinitions>
-        <TextBlock Text="플레이 시각"/><TextBlock Grid.Column="1" Text="곡명"/><TextBlock Grid.Column="2" Text="채보 · 판정"/><TextBlock Grid.Column="3" Text="정확도"/><TextBlock Grid.Column="4" Text="변화"/><TextBlock Grid.Column="5" Text="성과"/><TextBlock Grid.Column="6" Text="저장 상태"/>
-       </Grid>
-      </Border>
-      <ListBox x:Name="PlayList" Grid.Row="1" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}"
-       ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
-       MouseDoubleClick="RowOpen" KeyDown="RowKey" Margin="0,1,0,6">
-       <ListBox.ItemTemplate><DataTemplate>
-        <Grid Height="56" ToolTip="{Binding Tooltip}">
-         <Grid.ColumnDefinitions><ColumnDefinition Width="102"/><ColumnDefinition/><ColumnDefinition Width="132"/><ColumnDefinition Width="102"/><ColumnDefinition Width="101"/><ColumnDefinition Width="126"/><ColumnDefinition Width="116"/></Grid.ColumnDefinitions>
-         <TextBlock Text="{Binding When}" FontSize="13" Foreground="{StaticResource Secondary}"/>
-         <DockPanel Grid.Column="1" Margin="0,0,12,0">
-          <Image Source="{Binding Jacket}" Style="{StaticResource Jacket}" Width="38" Height="38" Margin="0,0,11,0">
-           <Image.Clip><RectangleGeometry Rect="0,0,38,38" RadiusX="4" RadiusY="4"/></Image.Clip>
-          </Image>
-          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-         </DockPanel>
-         <TextBlock Text="{Binding Chart}" Grid.Column="2" FontSize="13" Foreground="{StaticResource Secondary}"/>
-         <TextBlock Text="{Binding Rate}" Grid.Column="3" FontSize="16" FontWeight="SemiBold"/>
-         <TextBlock Text="{Binding Change}" Grid.Column="4" FontSize="13" Foreground="{Binding DiffColor}"/>
-         <TextBlock Text="{Binding Combo}" Grid.Column="5" FontSize="12" FontWeight="SemiBold" Foreground="{Binding ComboColor}"/>
-         <DockPanel Grid.Column="6"><TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" DockPanel.Dock="Right" FontSize="11" Foreground="#78879E"/><TextBlock Text="{Binding Status}" FontSize="13" Foreground="{Binding StateColor}"/></DockPanel>
-        </Grid>
-       </DataTemplate></ListBox.ItemTemplate>
-      </ListBox>
-      <StackPanel Grid.Row="1" Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
-       <Path Data="M0,17 V27 M8,9 V35 M16,0 V44 M24,11 V33 M32,16 V28 M40,5 V39 M48,13 V31 M56,17 V27" Stroke="#488888" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center"/>
-       <TextBlock Name="EmptyTitle" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,15,0,6"/>
-       <TextBlock Name="EmptyText" Style="{StaticResource Hint}" HorizontalAlignment="Center"/>
-      </StackPanel>
-     </Grid>
-    </Border>
    </Grid>
-   <Grid Name="ScanPage" Visibility="Collapsed">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <DockPanel Margin="0,0,0,18">
-     <Button Content="이미지 열기" Style="{StaticResource Action}" DockPanel.Dock="Right" Click="ImportClick"/>
-     <TextBlock Text="화면 인식" Style="{StaticResource H2}"/>
-    </DockPanel>
-    <Grid Grid.Row="1">
-     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition Width="332"/></Grid.ColumnDefinitions>
-     <Border Background="#070A10" CornerRadius="12" Padding="5">
-      <Grid>
-       <TextBlock Name="NoPreview" TextAlignment="Center" Text="결과 화면을 감지하면 인식 영역을 표시합니다.&#x0a;스크린샷을 여기에 끌어 놓아도 됩니다." Style="{StaticResource Hint}" LineHeight="25"/>
-       <Image x:Name="Preview" Stretch="Uniform"/>
-      </Grid>
+  </DataTemplate>
+ </Window.Resources>
+ <Grid SizeChanged="ResizeSurface" Background="{DynamicResource Bg}">
+  <Grid Name="Surface">
+   <Grid Name="Main" Visibility="Collapsed">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="194"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Border Background="{DynamicResource Nav}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="12,20,12,17">
+     <DockPanel LastChildFill="False">
+      <StackPanel DockPanel.Dock="Bottom">
+       <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Margin="0,0,0,9"/>
+       <RadioButton Name="SettingsTab" Tag="4" Style="{StaticResource NavButton}" Checked="Navigate">
+        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE713;"/><TextBlock Text="설정" Margin="13,0,0,0"/></StackPanel>
+       </RadioButton>
+      </StackPanel>
+      <RadioButton Name="HomeTab" Tag="0" Style="{StaticResource NavButton}" Checked="Navigate" DockPanel.Dock="Top">
+       <DockPanel><TextBlock Style="{StaticResource Icon}" Text="&#xE8FD;" Margin="0,0,13,0"/><TextBlock Text="플레이 기록"/></DockPanel>
+      </RadioButton>
+      <RadioButton Name="GrowthTab" Tag="1" Style="{StaticResource NavButton}" Checked="Navigate" DockPanel.Dock="Top">
+       <DockPanel><TextBlock Style="{StaticResource Icon}" Text="&#xE9D2;" Margin="0,0,13,0"/><TextBlock Text="성장 추이"/></DockPanel>
+      </RadioButton>
+      <RadioButton Name="ReviewTab" Tag="2" Style="{StaticResource NavButton}" Checked="Navigate" DockPanel.Dock="Top">
+       <DockPanel><TextBlock Style="{StaticResource Icon}" Text="&#xE9D5;" Margin="0,0,13,0"/><TextBlock DockPanel.Dock="Right" Name="ReviewCount" Style="{StaticResource Hint}"/><TextBlock Text="검토함"/></DockPanel>
+      </RadioButton>
+      <RadioButton Name="GalleryTab" Tag="3" Style="{StaticResource NavButton}" Checked="Navigate" DockPanel.Dock="Top">
+       <DockPanel><TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" Margin="0,0,13,0"/><TextBlock Text="캡처본"/></DockPanel>
+      </RadioButton>
+     </DockPanel>
+    </Border>
+    <Grid Grid.Column="1" Margin="34,24,34,5">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="40"/></Grid.RowDefinitions>
+     <DockPanel Height="44" Margin="0,0,0,18" LastChildFill="False">
+      <TextBlock Name="Heading" Style="{StaticResource Title}" Text="플레이 기록"/>
+      <Border Name="Periods" Style="{StaticResource Seg}" DockPanel.Dock="Right">
+       <StackPanel Orientation="Horizontal">
+        <RadioButton Tag="0" Content="전체" Checked="PeriodChanged"/>
+        <RadioButton Tag="1" Content="최근 1년" Checked="PeriodChanged"/>
+        <RadioButton Tag="2" Content="한 달" Checked="PeriodChanged"/>
+        <RadioButton Tag="3" Content="1주" Checked="PeriodChanged"/>
+        <RadioButton Tag="4" Content="하루" Checked="PeriodChanged"/>
+       </StackPanel>
+      </Border>
+      <TextBlock Name="ReviewTotal" DockPanel.Dock="Right" Style="{StaticResource Hint}"/>
+      <StackPanel Name="GalleryActions" DockPanel.Dock="Right" Visibility="Collapsed" Orientation="Horizontal">
+       <TextBlock Name="Usage" Style="{StaticResource Hint}" Margin="0,0,15,0"/>
+       <Button Content="폴더 열기" Click="OpenFolder" VerticalAlignment="Center"/>
+      </StackPanel>
+     </DockPanel>
+     <Border Name="ProblemBar" Grid.Row="1" Margin="0,0,0,14" CornerRadius="5" Background="{DynamicResource Nav}" Padding="12,7" Visibility="Collapsed">
+      <DockPanel><Button DockPanel.Dock="Right" Name="Fix" Click="FixProblem" Content="설정 열기" Style="{StaticResource Quiet}"/><TextBlock Name="Problem" TextWrapping="Wrap"/></DockPanel>
      </Border>
-     <Border Grid.Column="2" Style="{StaticResource Card}" Padding="18,14">
-      <ScrollViewer VerticalScrollBarVisibility="Auto">
-       <StackPanel>
-        <TextBlock FontSize="16" FontWeight="SemiBold" Text="최근 인식 결과"/>
-        <TextBlock Name="ScanSize" Style="{StaticResource Field}" Foreground="{StaticResource Mint}"/>
-        <TextBlock Name="ScanDetail" TextWrapping="Wrap" LineHeight="23" Margin="0,4,0,14"/>
-        <Border Background="{StaticResource Line}" Height="1" Margin="0,3,0,3"/>
-        <TextBlock Text="기어 위치" Style="{StaticResource Field}"/>
-        <ComboBox Name="Gear" SelectionChanged="SimpleSettingChanged"/>
-        <TextBlock Text="대전에서 내 기록 위치" Style="{StaticResource Field}"/>
-        <ComboBox Name="Side" SelectionChanged="SimpleSettingChanged"/>
-        <TextBlock Text="DJMAX 게임 닉네임" Style="{StaticResource Field}"/>
-        <CheckBox Name="DetectNick" Content="메뉴에서 자동 인식" Click="SimpleSettingChanged" Margin="0,3,0,7"/>
-        <TextBox Name="GameNick" MaxLength="48" LostFocus="SimpleSettingChanged"/>
-        <TextBlock Name="GameNickHint" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-        <Button Content="인식 설정 적용" Click="ApplyRecognition" Margin="0,14,0,0"/>
-        <TextBlock Text="기어 위치와 내 기록이 표시되는 열은 서로 다를 수 있습니다." Style="{StaticResource Field}"/>
+     <Grid Name="Pages" Grid.Row="2">
+
+      <Grid Name="History">
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+       <DockPanel Margin="0,0,0,16" LastChildFill="False">
+        <TextBlock Text="플레이 횟수" FontWeight="SemiBold" Margin="0,8,12,0"/>
+        <TextBlock Name="PlayCount" FontSize="31" FontWeight="SemiBold" Text="0"/>
+        <TextBlock Text="회" Margin="2,8,0,0"/>
+        <Button DockPanel.Dock="Right" Name="Order" Click="SortHistory" Style="{StaticResource Quiet}" Content="최근 플레이  ↓"/>
+        <Button DockPanel.Dock="Right" Name="LeaveMatch" Style="{StaticResource Quiet}" Content="경기 필터 해제  ×" Click="ClearMatch" Visibility="Collapsed"/>
+       </DockPanel>
+       <ui:FilterBar x:Name="PlayFilter" Grid.Row="1" Margin="0,0,0,15"/>
+       <Border Name="HistoryHeader" Grid.Row="2" Background="{DynamicResource Nav}" Padding="10,11,10,11">
+        <Grid TextElement.FontSize="13" TextElement.Foreground="{DynamicResource Muted}">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="121"/><ColumnDefinition/><ColumnDefinition Width="110"/><ColumnDefinition Width="86"/><ColumnDefinition Width="90"/><ColumnDefinition Width="117"/><ColumnDefinition Width="88"/></Grid.ColumnDefinitions>
+         <TextBlock Text="플레이 시각"/><TextBlock Grid.Column="1" Text="곡명"/>
+         <TextBlock Grid.Column="2" Text="채보"/><TextBlock Grid.Column="3" Text="정확도" TextAlignment="Right"/>
+         <TextBlock Grid.Column="4" Text="최고 대비" TextAlignment="Right"/><TextBlock Grid.Column="5" Text="콤보" TextAlignment="Right"/>
+         <TextBlock Grid.Column="6" Text="저장 상태" TextAlignment="Right"/>
+        </Grid>
+       </Border>
+       <ListBox Name="HistoryList" ScrollViewer.ScrollChanged="HistoryViewportChanged" Grid.Row="3" PreviewMouseLeftButtonUp="PickHistory" KeyDown="HistoryKey">
+        <ListBox.ItemTemplate><DataTemplate>
+         <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="10,9,10,9" Height="68">
+          <Grid>
+           <Grid.ColumnDefinitions><ColumnDefinition Width="121"/><ColumnDefinition/><ColumnDefinition Width="110"/><ColumnDefinition Width="86"/><ColumnDefinition Width="90"/><ColumnDefinition Width="117"/><ColumnDefinition Width="88"/></Grid.ColumnDefinitions>
+           <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding When}" FontSize="13" ToolTip="{Binding Date}"/><TextBlock Text="{Binding Mode}" Margin="0,3,0,0" Style="{StaticResource Hint}"/></StackPanel>
+           <DockPanel Grid.Column="1" Margin="0,0,9,0" ToolTip="{Binding Info}">
+            <Border Width="44" Height="44" Background="{DynamicResource Selected}" CornerRadius="4"><Image Source="{Binding Jacket}"/></Border>
+            <StackPanel Margin="11,0,0,0" VerticalAlignment="Center"><TextBlock Text="{Binding Name}" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Margin="0,3,0,0" Text="{Binding Author}"/></StackPanel>
+           </DockPanel>
+           <StackPanel Grid.Column="2" VerticalAlignment="Center"><TextBlock Text="{Binding Chart}"/><TextBlock Text="{Binding Judge}" Margin="0,3,0,0" Style="{StaticResource Hint}"/></StackPanel>
+           <TextBlock Grid.Column="3" Text="{Binding Rate}" TextAlignment="Right" FontWeight="SemiBold"/>
+           <TextBlock Grid.Column="4" Text="{Binding Change}" ToolTip="{Binding DeltaComment}" TextAlignment="Right">
+            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Hint}"><Style.Triggers><DataTrigger Binding="{Binding Play.Improved}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Accent}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+           </TextBlock>
+           <TextBlock Grid.Column="5" Text="{Binding Combo}" ToolTip="{Binding Combo}" TextAlignment="Right" FontSize="13"/>
+           <TextBlock Grid.Column="6" Text="{Binding Status}" ToolTip="{Binding Note}" TextAlignment="Right" FontSize="13"/>
+          </Grid>
+         </Border>
+        </DataTemplate></ListBox.ItemTemplate>
+       </ListBox>
+       <TextBlock Name="NoHistory" Grid.Row="3" HorizontalAlignment="Center" TextAlignment="Center" LineHeight="26" Style="{StaticResource Hint}"/>
+      </Grid>
+      <Grid Name="Growth" Visibility="Collapsed">
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <ui:FilterBar x:Name="TrendFilter"/>
+       <DockPanel Name="TrendHeader" Margin="0,20,0,16" Grid.Row="1">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+         <StackPanel Margin="23,0,0,0"><TextBlock Text="플레이" TextAlignment="Right" Style="{StaticResource Hint}"/><TextBlock Name="ChartCount" Margin="0,3,0,0" TextAlignment="Right" FontSize="18" FontWeight="SemiBold"/></StackPanel>
+         <StackPanel Margin="23,0,0,0"><TextBlock Text="기간 최고" TextAlignment="Right" Style="{StaticResource Hint}"/><TextBlock Name="ChartBest" Margin="0,3,0,0" TextAlignment="Right" FontSize="18" FontWeight="SemiBold"/></StackPanel>
+         <StackPanel Margin="23,0,0,0"><TextBlock Text="평균" TextAlignment="Right" Style="{StaticResource Hint}"/><TextBlock Name="ChartAverage" Margin="0,3,0,0" TextAlignment="Right" FontSize="18" FontWeight="SemiBold"/></StackPanel>
+         <StackPanel Margin="23,0,0,0"><TextBlock Text="첫 판 대비" TextAlignment="Right" Style="{StaticResource Hint}"/><TextBlock Name="ChartDiff" Margin="0,3,0,0" TextAlignment="Right" FontSize="18" FontWeight="SemiBold"/></StackPanel>
+        </StackPanel>
+        <ComboBox Name="Tracks" Margin="0,0,4,0" SelectionChanged="SelectTrack" ItemTemplate="{StaticResource MiniRecord}" AutomationProperties.Name="성장 추이를 볼 채보"/>
+       </DockPanel>
+       <Border Name="ChartBorder" Grid.Row="2" CornerRadius="6" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="20,16,20,6">
+        <DockPanel>
+         <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,5">
+          <TextBlock Text="정확도 (%)" FontWeight="SemiBold"/>
+          <Button Name="TrendLine" DockPanel.Dock="Right" Content="최근 10회 평균선" Style="{StaticResource Quiet}" Click="ToggleLine"/>
+          <TextBlock Name="ChartDates" DockPanel.Dock="Right" Style="{StaticResource Hint}" Margin="0,0,18,0"/>
+         </DockPanel>
+         <ui:RateChart x:Name="Chart" Focusable="True" Margin="0,5,0,0" AutomationProperties.Name="정확도 그래프. 좌우 방향키로 회차 선택"/>
+        </DockPanel>
+       </Border>
+       <Border Grid.Row="3" Style="{StaticResource Rule}" Name="SelectedPlay">
+        <DockPanel LastChildFill="False">
+         <TextBlock Name="PointNumber" FontWeight="Bold" Margin="0,0,20,0"/>
+         <TextBlock Name="PointLabel"/>
+         <Button Content="기록 상세  ›" DockPanel.Dock="Right" Click="OpenPoint" Style="{StaticResource Quiet}"/>
+         <Button Name="PointImage" Content="캡처본" DockPanel.Dock="Right" Click="OpenPointCapture" Style="{StaticResource Quiet}"/>
+        </DockPanel>
+       </Border>
+       <TextBlock Name="TrendStats" Grid.Row="4" Style="{StaticResource Hint}" Margin="0,9,0,0"/>
+       <TextBlock Grid.Row="2" Name="NoTrend" HorizontalAlignment="Center" TextAlignment="Center" LineHeight="26" Style="{StaticResource Hint}"/>
+      </Grid>
+      <Grid Name="Reviews" Visibility="Collapsed">
+       <Grid Name="ReviewPanel">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="324"/></Grid.ColumnDefinitions>
+        <Grid Margin="0,0,24,0">
+         <Grid.RowDefinitions><RowDefinition Height="2.5*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+         <Border CornerRadius="5" Background="{DynamicResource Nav}" MouseLeftButtonUp="ReviewZoom" Cursor="Hand">
+          <Grid><TextBlock Name="NoProof" Text="저장된 원본이 없습니다" HorizontalAlignment="Center" Style="{StaticResource Hint}"/><Image Name="ReviewPicture" Stretch="Uniform"/></Grid>
+         </Border>
+         <DockPanel Grid.Row="1" Margin="0,8,0,7">
+          <Button Name="ReviewOriginal" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="원본 보기" Click="ReviewZoom"/>
+          <Button Name="NextProof" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="다른 화면  ›" Click="SwapProof"/>
+          <TextBlock Name="ReviewTime" Style="{StaticResource Hint}"/>
+         </DockPanel>
+         <TextBlock Grid.Row="2" Text="검토할 기록" Style="{StaticResource Label}" Margin="0,10,0,6"/>
+         <ListBox Name="Inbox" Grid.Row="3" SelectionChanged="ChooseReview" ItemTemplate="{StaticResource MiniRecord}"/>
+        </Grid>
+        <Border Grid.Column="1" BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0" Padding="22,0,0,0">
+         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="0,0,6,0">
+           <TextBlock Style="{StaticResource PanelTitle}" Text="어떤 곡을 플레이했나요?"/>
+           <TextBlock Style="{StaticResource Hint}" Name="ReviewReason" Margin="0,9,0,12" TextWrapping="Wrap"/>
+           <Grid>
+            <TextBox Name="CorrectionSearch" TextChanged="FilterCorrection" ToolTip="곡명 또는 작곡가 검색" AutomationProperties.Name="검토할 곡 검색"/>
+            <TextBlock IsHitTestVisible="False" Margin="12,0" Text="곡명 또는 작곡가 검색" Foreground="{DynamicResource Muted}">
+             <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+              <Setter Property="Visibility" Value="Collapsed"/>
+              <Style.Triggers><DataTrigger Binding="{Binding Text,ElementName=CorrectionSearch}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+             </Style></TextBlock.Style>
+            </TextBlock>
+           </Grid>
+           <ListBox Name="Choices" Margin="0,6,0,4" Height="142" SelectionChanged="PickCorrection">
+            <ListBox.ItemTemplate><DataTemplate>
+             <DockPanel Margin="8,5" ToolTip="{Binding Info}">
+              <Border Width="38" Height="38" Background="{DynamicResource Nav}"><Image Source="{Binding Jacket}"/></Border>
+              <StackPanel Margin="10,0,0,0"><TextBlock Text="{Binding Name}" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="{Binding Description}" Margin="0,3,0,0"/></StackPanel>
+             </DockPanel>
+            </DataTemplate></ListBox.ItemTemplate>
+           </ListBox>
+           <ComboBox Name="ChartChoice" Margin="0,7,0,0" SelectionChanged="CheckCorrection" AutomationProperties.Name="실제 채보 선택"/>
+           <Border Style="{StaticResource Rule}"><TextBlock Name="ReadOnlyScore" TextWrapping="Wrap" LineHeight="24"/></Border>
+           <TextBlock Name="ReviewAdvice" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,11,0,10"/>
+           <Button Name="ConfirmLocal" Content="로컬에 저장" Style="{StaticResource Primary}" Click="SaveCorrection"/>
+           <UniformGrid Columns="2" Margin="0,5,0,0">
+            <Button Name="RetryScan" Style="{StaticResource Quiet}" Content="원본 재판독" Click="Reread"/>
+            <Button Style="{StaticResource Quiet}" Content="기록에서 제외" Click="Reject"/>
+           </UniformGrid>
+          </StackPanel>
+         </ScrollViewer>
+        </Border>
+       </Grid>
+       <TextBlock Style="{StaticResource Hint}" Name="NoReviews" Text="검토할 기록이 없습니다." HorizontalAlignment="Center"/>
+      </Grid>
+      <Grid Name="Gallery" Visibility="Collapsed">
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+       <ui:FilterBar x:Name="ImageFilter"/>
+       <DockPanel Grid.Row="1" Margin="0,12,0,12">
+        <ComboBox DockPanel.Dock="Right" Width="158" Name="ImageOrder" SelectionChanged="ImageOptions"/>
+        <Border DockPanel.Dock="Right" Style="{StaticResource Seg}" Margin="0,0,10,0">
+         <StackPanel Orientation="Horizontal">
+          <RadioButton Name="AllImages" Content="전체" Checked="ImageOptions"/>
+          <RadioButton Name="UnknownImages" Content="곡 미확인" Checked="ImageOptions"/>
+          <RadioButton Name="PinnedImages" Content="보관함" Checked="ImageOptions"/>
+         </StackPanel>
+        </Border>
+        <TextBlock Name="ImageCount" FontWeight="SemiBold"/>
+       </DockPanel>
+       <ListBox Grid.Row="2" Name="CaptureGrid" ScrollViewer.CanContentScroll="True" Focusable="False">
+        <ListBox.ItemTemplate><DataTemplate>
+         <StackPanel>
+          <TextBlock Text="{Binding Heading}" Visibility="{Binding ShowDate}" FontWeight="SemiBold" Margin="0,14,0,10"/>
+          <ItemsControl ItemsSource="{Binding Cells}">
+           <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="3"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+           <ItemsControl.ItemTemplate><DataTemplate>
+            <Button Style="{StaticResource Quiet}" Margin="0,0,11,11" Padding="0" Click="ViewCapture" HorizontalContentAlignment="Stretch" ToolTip="{Binding Title}">
+             <Button.ContextMenu>
+              <ContextMenu>
+               <MenuItem Header="탐색기에서 보기" Click="RevealFromMenu"/>
+               <MenuItem Header="{Binding PinText}" Click="PinFromMenu"/>
+               <MenuItem Header="캡처본 삭제" Click="RemoveFromMenu"/>
+              </ContextMenu>
+             </Button.ContextMenu>
+             <StackPanel>
+              <Border Background="#131316" Height="{Binding Height}" CornerRadius="4" ClipToBounds="True">
+               <Grid>
+                <TextBlock Text="{Binding Placeholder}" HorizontalAlignment="Center" Foreground="#BBBBBE">
+                 <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+                  <Setter Property="Visibility" Value="Collapsed"/>
+                  <Style.Triggers><DataTrigger Binding="{Binding Source,ElementName=Preview}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                 </Style></TextBlock.Style>
+                </TextBlock>
+                <Image Name="Preview" Stretch="Uniform" Loaded="LoadThumb" Unloaded="UnloadThumb"/>
+               </Grid>
+              </Border>
+              <DockPanel Margin="0,9,0,0">
+               <Image Width="32" Height="32" Source="{Binding Jacket}" Margin="0,0,9,0"/>
+               <TextBlock DockPanel.Dock="Right" Style="{StaticResource Hint}" Text="{Binding Time}"/>
+               <StackPanel Margin="0,0,8,0"><TextBlock Text="{Binding Title}" FontWeight="SemiBold"/><TextBlock Text="{Binding Subtitle}" Style="{StaticResource Hint}"/></StackPanel>
+              </DockPanel>
+             </StackPanel>
+            </Button>
+           </DataTemplate></ItemsControl.ItemTemplate>
+          </ItemsControl>
+         </StackPanel>
+        </DataTemplate></ListBox.ItemTemplate>
+       </ListBox>
+       <TextBlock Grid.Row="2" Name="NoCaptures" HorizontalAlignment="Center" Text="표시할 캡처본이 없습니다." Style="{StaticResource Hint}"/>
+      </Grid>
+      <ScrollViewer Name="Settings" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+       <StackPanel Margin="0,0,12,0">
+        <Border Style="{StaticResource Rule}"><DockPanel>
+         <TextBlock Style="{StaticResource SettingName}" Text="V-ARCHIVE"/>
+         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button Name="SyncAgain" Content="다시 동기화" Click="SyncAll" Margin="0,0,9,0"/>
+          <Button Content="계정 변경" Click="ChangeAccount" Margin="0,0,9,0"/>
+          <Button Content="인증 파일 교체" Click="ReplaceAccount"/>
+         </StackPanel>
+         <StackPanel><TextBlock Name="AccountName" FontWeight="SemiBold"/><TextBlock Name="SyncState" Style="{StaticResource Hint}" Margin="0,5,0,0" TextWrapping="Wrap"/></StackPanel>
+        </DockPanel></Border>
+        <Border Style="{StaticResource Rule}"><DockPanel>
+         <TextBlock Style="{StaticResource SettingName}" Text="게임 닉네임"/>
+         <StackPanel>
+          <DockPanel><CheckBox DockPanel.Dock="Right" Name="PinSwitch" Style="{StaticResource Switch}" Checked="PinToggled" Unchecked="PinToggled" AutomationProperties.Name="닉네임 직접 고정"/><TextBlock FontWeight="SemiBold" Text="닉네임 직접 고정"/></DockPanel>
+          <TextBlock Name="Detected" Margin="0,4,0,0" Style="{StaticResource Hint}"/>
+          <Border Margin="0,11,0,0" CornerRadius="6" Name="PinBox" Visibility="Collapsed" Background="{DynamicResource Nav}" Padding="10">
+           <DockPanel>
+            <TextBox Width="220" Name="PinInput" MaxLength="64" KeyDown="SavePinKey" AutomationProperties.Name="고정할 게임 닉네임"/>
+            <Button Content="적용" Click="SavePin" Margin="8,0,14,0"/>
+            <TextBlock Style="{StaticResource Hint}" Text="고정 중에는 자동으로 바뀌지 않습니다." TextWrapping="Wrap"/>
+           </DockPanel>
+          </Border>
+         </StackPanel>
+        </DockPanel></Border>
+        <Border Style="{StaticResource Rule}"><DockPanel>
+         <TextBlock Style="{StaticResource SettingName}" Text="게임 화면"/>
+         <StackPanel>
+          <DockPanel><CheckBox DockPanel.Dock="Right" Name="OverlaySwitch" Style="{StaticResource Switch}" Checked="SettingsChanged" Unchecked="SettingsChanged" AutomationProperties.Name="게임 오버레이"/><TextBlock FontWeight="SemiBold" Text="게임 오버레이"/></DockPanel>
+          <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,7" Text="기록 인식에 성공한 경우에만 게임 위에 표시합니다."/>
+          <DockPanel>
+           <Button Name="MoreSettings" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="ShowOptions" Content="상세 설정  ›"/>
+           <TextBlock Text="위치 및 화면 보정"/>
+          </DockPanel>
+          <Border Name="Options" Visibility="Collapsed" Background="{DynamicResource Nav}" CornerRadius="6" Padding="14" Margin="0,9,0,0">
+           <StackPanel>
+            <UniformGrid Columns="4">
+             <StackPanel Margin="0,0,8,0"><TextBlock Text="표시 위치" Style="{StaticResource Hint}" Margin="0,0,0,6"/><ComboBox Name="Corner" SelectionChanged="SettingsChanged" AutomationProperties.Name="Corner"/></StackPanel>
+             <StackPanel Margin="0,0,8,0"><TextBlock Text="표시 시간" Style="{StaticResource Hint}" Margin="0,0,0,6"/><ComboBox Name="Duration" SelectionChanged="SettingsChanged" AutomationProperties.Name="Duration"/></StackPanel>
+             <StackPanel Margin="0,0,8,0"><TextBlock Text="기어 위치" Style="{StaticResource Hint}" Margin="0,0,0,6"/><ComboBox Name="Gear" SelectionChanged="SettingsChanged" AutomationProperties.Name="Gear"/></StackPanel>
+             <StackPanel Margin="0,0,8,0"><TextBlock Text="본인 열 확인" Style="{StaticResource Hint}" Margin="0,0,0,6"/><ComboBox Name="Side" SelectionChanged="SettingsChanged" AutomationProperties.Name="Side"/></StackPanel>
+            </UniformGrid>
+            <TextBlock Text="본인 열을 지정해도 게임 닉네임이 일치해야 합니다." Style="{StaticResource Hint}" Margin="0,7,0,10"/>
+            <DockPanel><TextBlock Text="배율" Width="70"/><TextBlock DockPanel.Dock="Right" Name="SizeLabel" Width="63" TextAlignment="Right"/><Slider Name="HudScale" Minimum="70" Maximum="180" TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="SliderChanged"/></DockPanel>
+            <DockPanel Margin="0,9,0,0"><TextBlock Text="불투명도" Width="70"/><TextBlock DockPanel.Dock="Right" Name="AlphaLabel" Width="63" TextAlignment="Right"/><Slider Name="HudOpacity" Minimum="45" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="SliderChanged"/></DockPanel>
+            <CheckBox Name="AvoidGear" Foreground="{DynamicResource Ink}" Content="기어와 겹치면 반대편에 표시" Margin="0,10,0,0" Checked="SettingsChanged" Unchecked="SettingsChanged"/>
+           </StackPanel>
+          </Border>
+         </StackPanel>
+        </DockPanel></Border>
+        <Border Style="{StaticResource Rule}"><DockPanel>
+         <TextBlock Style="{StaticResource SettingName}" Text="화면 모드"/>
+         <Border DockPanel.Dock="Right" Style="{StaticResource Seg}"><StackPanel Orientation="Horizontal">
+          <RadioButton Name="Light" Tag="light" Content="기본" Checked="ThemeChanged"/>
+          <RadioButton Name="Dark" Tag="dark" Content="다크" Checked="ThemeChanged"/>
+         </StackPanel></Border>
+         <TextBlock Text="테마" FontWeight="SemiBold"/>
+        </DockPanel></Border>
+        <DockPanel Margin="0,12,0,0">
+         <TextBlock Style="{StaticResource SettingName}" Text="로컬 데이터"/>
+         <StackPanel>
+          <DockPanel>
+           <Button DockPanel.Dock="Right" Content="폴더 열기" Click="OpenFolder" Margin="9,0,0,0"/>
+           <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="경로 복사" Click="CopyFolder"/>
+           <StackPanel><TextBlock Text="캡처본" FontWeight="SemiBold"/><TextBlock Name="StorageUsed" Style="{StaticResource Hint}" Margin="0,3,0,0"/></StackPanel>
+          </DockPanel>
+          <Border Style="{StaticResource Rule}">
+           <DockPanel>
+            <Button DockPanel.Dock="Right" Name="ApplyStorage" Content="적용" Click="SetLimit" Margin="8,0,0,0"/>
+            <TextBlock DockPanel.Dock="Right" Text="MB" Style="{StaticResource Hint}" Margin="6,0,0,0"/>
+            <TextBox DockPanel.Dock="Right" Name="LimitInput" Width="73" TextAlignment="Right" MaxLength="5" TextChanged="LimitTyped" KeyDown="LimitKey" AutomationProperties.Name="최대 저장 용량 MB"/>
+            <TextBlock DockPanel.Dock="Right" Text="10 GB" Style="{StaticResource Hint}" Margin="9,0,14,0"/>
+            <StackPanel Margin="0,0,24,0"><TextBlock Text="최대 저장 용량" FontWeight="SemiBold"/><TextBlock Text="검토 중인 원본은 유지합니다." Style="{StaticResource Hint}" Margin="0,3,0,0"/></StackPanel>
+            <TextBlock Text="500 MB" Style="{StaticResource Hint}" Margin="0,0,9,0"/>
+            <Slider Name="Limit" VerticalAlignment="Center" Minimum="500" Maximum="10000" SmallChange="1" LargeChange="100" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="LimitChanged" AutomationProperties.Name="최대 저장 용량"/>
+           </DockPanel>
+          </Border>
+          <DockPanel Margin="0,14,0,0">
+           <Button DockPanel.Dock="Right" Click="Export" Content="기록 내보내기" Margin="8,0,0,0"/>
+           <Button DockPanel.Dock="Right" Click="Backup" Content="DB 백업" Margin="8,0,0,0"/>
+           <Button DockPanel.Dock="Right" Name="RefreshCatalog" Click="RefreshSongs" Content="곡 DB·재킷 갱신"/>
+           <StackPanel><TextBlock Text="곡 목록과 플레이 기록" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Name="CatalogState" Margin="0,3,0,0" TextWrapping="Wrap"/></StackPanel>
+          </DockPanel>
+         </StackPanel>
+        </DockPanel>
        </StackPanel>
       </ScrollViewer>
-     </Border>
+     </Grid>
+     <Button Grid.Row="3" Name="ProfileLink" Style="{StaticResource Quiet}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OpenProfile" ToolTip="게임 닉네임 설정">
+      <StackPanel Orientation="Horizontal">
+       <TextBlock Text="DJMAX" Style="{StaticResource Hint}" FontSize="12" Margin="0,0,10,0"/>
+       <TextBlock Name="PinnedIcon" Style="{StaticResource Icon}" Text="&#xE718;" FontSize="13" Margin="0,0,6,0"/>
+       <TextBlock Name="PlayerName" FontWeight="SemiBold" MaxWidth="340"/>
+      </StackPanel>
+     </Button>
     </Grid>
-    <TextBlock Grid.Row="2" Style="{StaticResource Hint}" Text="이미지 파일과 단축키로 읽은 기록은 검토함에서 확인한 뒤 저장합니다. 전체 화면은 디스크에 저장하지 않습니다." Margin="0,15,0,0"/>
    </Grid>
-   <ScrollViewer Name="SettingsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-    <Grid>
-     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="18"/><ColumnDefinition/></Grid.ColumnDefinitions>
+   <Grid Name="Setup" Background="{DynamicResource Bg}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+     <StackPanel Width="432" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,30">
+      <Path Data="M0,0 9,0 18,21 27,0 36,0 22,31 14,31Z" Fill="{DynamicResource Ink}" HorizontalAlignment="Left"/>
+      <TextBlock Style="{StaticResource Title}" Text="V-ARCHIVE 연결" FontSize="26" Margin="0,22,0,9"/>
+      <TextBlock Text="계정을 연결하면 모든 버튼의 최고 기록을 불러옵니다." Foreground="{DynamicResource Muted}"/>
+      <TextBlock Text="화면 모드" Style="{StaticResource Label}"/>
+      <UniformGrid Columns="2" Height="57">
+       <RadioButton Name="FirstLight" Margin="0,0,6,0" Tag="light" BorderThickness="1" BorderBrush="{DynamicResource Line}" HorizontalContentAlignment="Stretch" Checked="ThemeChanged">
+        <DockPanel>
+         <Border Background="White" Width="42" Height="30" CornerRadius="3" BorderThickness="1" BorderBrush="#85858F">
+          <DockPanel><Border Width="11" Background="#E8E8EE"/><Path Data="M0,0 H20 M0,5 H20 M0,10 H20" Stroke="#9696A2" HorizontalAlignment="Center" VerticalAlignment="Center"/></DockPanel>
+         </Border>
+         <TextBlock DockPanel.Dock="Right" Name="LightTick" Style="{StaticResource Icon}" Text="&#xE73E;" Foreground="{DynamicResource Accent}"/>
+         <TextBlock Text="기본" Margin="13,0,0,0"/>
+        </DockPanel>
+       </RadioButton>
+       <RadioButton Name="FirstDark" Margin="6,0,0,0" Tag="dark" BorderThickness="1" BorderBrush="{DynamicResource Line}" HorizontalContentAlignment="Stretch" Checked="ThemeChanged">
+        <DockPanel>
+         <Border Background="#050506" Width="42" Height="30" CornerRadius="3" BorderThickness="1" BorderBrush="#85858F">
+          <DockPanel><Border Width="11" Background="#292930"/><Path Data="M0,0 H20 M0,5 H20 M0,10 H20" Stroke="#9696A2" HorizontalAlignment="Center" VerticalAlignment="Center"/></DockPanel>
+         </Border>
+         <TextBlock DockPanel.Dock="Right" Name="DarkTick" Style="{StaticResource Icon}" Text="&#xE73E;" Foreground="{DynamicResource Accent}"/>
+         <TextBlock Text="다크" Margin="13,0,0,0"/>
+        </DockPanel>
+       </RadioButton>
+      </UniformGrid>
+      <TextBlock Text="V-ARCHIVE 닉네임" Style="{StaticResource Label}"/>
+      <TextBox Name="ArchiveName" Height="44" MaxLength="80" AutomationProperties.Name="V-ARCHIVE 닉네임"/>
+      <TextBlock Text="인증 파일" Style="{StaticResource Label}"/>
+      <DockPanel Height="44">
+       <Button Name="PickFile" DockPanel.Dock="Right" Width="90" Margin="9,0,0,0" Click="ChooseFile" Content="파일 선택"/>
+       <Border CornerRadius="5" BorderThickness="1" BorderBrush="{DynamicResource Line}" Padding="13,0">
+        <DockPanel><TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" Foreground="{DynamicResource Muted}" Margin="0,0,10,0"/><TextBlock Name="AccountFile" Text="account.txt" Foreground="{DynamicResource Muted}"/></DockPanel>
+       </Border>
+      </DockPanel>
+      <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0" LineHeight="21" TextWrapping="Wrap" Text="공식 클라이언트의 account.txt를 선택하세요. 인증 정보는 이 PC에서 보호되며, 원본 파일은 다시 읽지 않습니다."/>
+      <TextBlock Name="SetupError" TextWrapping="Wrap" Foreground="{DynamicResource Danger}" Margin="0,13,0,0" Visibility="Collapsed"/>
+      <Button Style="{StaticResource Primary}" Name="Connect" Content="연결하고 시작하기" Margin="0,23,0,0" IsDefault="True" Click="ConnectAccount"/>
+      <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" LineHeight="21" Margin="0,10,0,0" Text="플레이 화면은 이 PC에만 저장되며, 최고 기록을 갱신하면 V-ARCHIVE에 자동으로 등록됩니다."/>
+      <Button Name="CancelSetup" Content="취소" Style="{StaticResource Quiet}" Click="BackToAccount" Margin="0,12,0,0" Visibility="Collapsed"/>
+     </StackPanel>
+    </ScrollViewer>
+   </Grid>
+   <Grid Name="Details" Background="#850B0B10" Visibility="Collapsed" MouseLeftButtonDown="ShadeClick">
+    <Border Background="{DynamicResource Bg}" Padding="12,6" CornerRadius="5" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="34,9">
+     <StackPanel Orientation="Horizontal">
+      <TextBlock Text="DJMAX" Style="{StaticResource Hint}" Margin="0,0,10,0"/>
+      <TextBlock Style="{StaticResource Icon}" Text="&#xE718;" Visibility="{Binding Visibility,ElementName=PinnedIcon}" Margin="0,0,6,0" FontSize="13"/>
+      <TextBlock Text="{Binding Text,ElementName=PlayerName}" FontWeight="SemiBold" MaxWidth="340"/>
+     </StackPanel>
+    </Border>
+    <Border Style="{StaticResource Modal}" Width="576">
      <StackPanel>
-      <Border Style="{StaticResource Card}">
-       <StackPanel>
-        <DockPanel><Button Content="연결 해제" DockPanel.Dock="Right" Name="Disconnect" Click="DisconnectClick"/><TextBlock Text="V-ARCHIVE 연동" Style="{StaticResource H2}"/></DockPanel>
-        <TextBlock Name="LinkInfo" Style="{StaticResource Field}" Foreground="{StaticResource Mint}"/>
-        <TextBlock Text="V-ARCHIVE 닉네임" Style="{StaticResource Field}"/>
-        <TextBox Name="Nickname" MaxLength="64"/>
-        <Expander Name="ExpandToken" Foreground="{StaticResource Secondary}" Header="조회 토큰으로 연결하기 (선택)" Margin="0,13,0,0">
-         <StackPanel><PasswordBox Name="OpenToken" MaxLength="512" Margin="0,8,0,0"/><TextBlock Text="입력하면 토큰에 연결된 닉네임을 사용합니다." Style="{StaticResource Field}"/></StackPanel>
-        </Expander>
-        <TextBlock Text="동기화할 버튼" Style="{StaticResource Field}"/>
-        <StackPanel Orientation="Horizontal">
-         <CheckBox Name="B4" Content="4B" Click="ButtonFilterChanged"/><CheckBox Name="B5" Content="5B" Click="ButtonFilterChanged"/><CheckBox Name="B6" Content="6B" Click="ButtonFilterChanged"/><CheckBox Name="B8" Content="8B" Click="ButtonFilterChanged"/>
-        </StackPanel>
-        <UniformGrid Rows="1" Margin="0,14,0,0">
-         <Button Content="조회 계정 연결" Name="Connect" Click="ConnectClick" Style="{StaticResource Action}" Margin="0,0,6,0"/>
-         <Button Content="기록 새로고침" Name="RefreshRemote" Click="RefreshClick" Margin="6,0,0,0"/>
-        </UniformGrid>
-        <Border Background="{StaticResource Line}" Height="1" Margin="0,21,0,18"/>
-        <TextBlock Text="기록 업로드" FontSize="16" FontWeight="SemiBold"/>
-        <TextBlock Name="CredInfo" Style="{StaticResource Field}"/>
-        <Button Name="AccountFile" Content="account.txt 연결" Click="AuthClick" Margin="0,4,0,9"/>
-        <CheckBox Content="신규 기록과 갱신 기록 자동 업로드" Name="Auto" Click="AutoClick"/>
-        <CheckBox Content="본인 확인된 오픈 매치도 자동 업로드" Name="AutoOpen" Click="AutoOpenClick" Margin="0,8,0,0"/>
-        <TextBlock Text="오픈 매치는 DJMAX 닉네임, 내 패널, 점수와 정확도가 모두 확인돼야 합니다. 래더·VS, 직접 입력·수정한 기록은 직접 전송합니다." Style="{StaticResource Hint}" Margin="0,6,0,0" LineHeight="21"/>
+      <DockPanel Margin="0,0,0,20"><Button DockPanel.Dock="Right" Content="×" Style="{StaticResource Quiet}" FontSize="20" Click="CloseDetails"/><TextBlock Text="플레이 상세" Style="{StaticResource PanelTitle}"/></DockPanel>
+      <DockPanel Margin="0,0,0,17">
+       <Border Width="76" Height="76" Margin="0,0,16,0" Background="{DynamicResource Nav}"><Image Name="DetailCover"/></Border>
+       <StackPanel VerticalAlignment="Center">
+        <TextBlock Name="DetailName" Style="{StaticResource PanelTitle}"/>
+        <TextBlock Name="DetailAuthor" Style="{StaticResource Hint}" Margin="0,6,0,3"/>
+        <TextBlock Name="DetailTime" Style="{StaticResource Hint}"/>
        </StackPanel>
-      </Border>
-      <Border Style="{StaticResource Card}" Margin="0,16,0,0">
-       <StackPanel>
-        <TextBlock Text="로컬 데이터" FontSize="16" FontWeight="SemiBold"/>
-        <TextBlock Name="SongsInfo" Style="{StaticResource Field}"/>
-        <UniformGrid Rows="1"><Button Content="곡 DB·재킷 갱신" Name="UpdateDb" Click="UpdateSongs" Margin="0,0,6,0"/><Button Content="기록 내보내기" Click="ExportClick" Margin="6,0,0,0"/></UniformGrid>
-       </StackPanel>
-      </Border>
+      </DockPanel>
+      <Border Style="{StaticResource Rule}" Padding="0,12"><DockPanel><TextBlock Style="{StaticResource Hint}" Text="채보"/><TextBlock Name="DetailChart" TextAlignment="Right" FontWeight="SemiBold"/></DockPanel></Border>
+      <Border Style="{StaticResource Rule}" Padding="0,12"><DockPanel><TextBlock Style="{StaticResource Hint}" Text="정확도"/><TextBlock Name="DetailRate" TextAlignment="Right" FontWeight="SemiBold"/></DockPanel></Border>
+      <Border Style="{StaticResource Rule}" Padding="0,12"><DockPanel><TextBlock Style="{StaticResource Hint}" Text="이전 최고"/><TextBlock Name="DetailBest" TextAlignment="Right" FontWeight="SemiBold"/></DockPanel></Border>
+      <Border Style="{StaticResource Rule}" Padding="0,12"><DockPanel><TextBlock Style="{StaticResource Hint}" Text="콤보"/><TextBlock Name="DetailCombo" TextAlignment="Right" FontWeight="SemiBold"/></DockPanel></Border>
+      <Border Style="{StaticResource Rule}" Padding="0,12"><DockPanel><TextBlock Style="{StaticResource Hint}" Text="V-ARCHIVE"/><TextBlock Name="DetailState" TextAlignment="Right" FontWeight="SemiBold"/></DockPanel></Border>
+      <TextBlock Name="DetailNote" Style="{StaticResource Hint}" TextWrapping="Wrap" LineHeight="21" Margin="0,12,0,0"/>
+      <UniformGrid Columns="2" Margin="0,18,0,0" Height="41">
+       <Button Name="DetailPictures" Click="DetailCapture" Margin="0,0,6,0" Content="캡처본 보기"/>
+       <Button Click="DetailGrowth" Margin="6,0,0,0" Content="성장 추이 보기"/>
+      </UniformGrid>
+      <Button Style="{StaticResource Quiet}" Name="GroupMatch" Content="이 경기의 라운드 모아 보기" Click="DetailMatch" Margin="0,8,0,0"/>
      </StackPanel>
-     <StackPanel Grid.Column="2">
-      <Border Style="{StaticResource Card}">
-       <StackPanel>
-        <TextBlock Text="게임 오버레이" Style="{StaticResource H2}" Margin="0,3,0,12"/>
-        <CheckBox Name="OverlayOn" Content="플레이 직후 인식 · 저장 · 갱신 상태 표시" Click="SimpleSettingChanged"/>
-        <CheckBox Name="AvoidGear" Content="기어와 겹치면 반대쪽에 표시" Click="SimpleSettingChanged" Margin="0,9,0,0"/>
-        <TextBlock Text="표시 위치" Style="{StaticResource Field}"/><ComboBox x:Name="Corner" SelectionChanged="SimpleSettingChanged"/>
-        <DockPanel Margin="0,18,0,7"><TextBlock Text="크기" Style="{StaticResource Hint}"/><TextBlock Name="ScaleText" HorizontalAlignment="Right"/></DockPanel>
-        <Slider Name="Zoom" Minimum="70" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="SimpleSettingChanged"/>
-        <DockPanel Margin="0,18,0,7"><TextBlock Text="불투명도" Style="{StaticResource Hint}"/><TextBlock Name="OpacityText" HorizontalAlignment="Right"/></DockPanel>
-        <Slider Name="Alpha" Minimum="35" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="SimpleSettingChanged"/>
-        <Button Content="오버레이 미리보기" Name="PreviewButton" Click="PreviewClick" Margin="0,18,0,0"/>
-       </StackPanel>
-      </Border>
-      <Border Style="{StaticResource Card}" Margin="0,16,0,0">
-       <StackPanel>
-        <TextBlock Text="감지와 단축키" Style="{StaticResource H2}" Margin="0,0,0,12"/>
-        <CheckBox Name="StartOn" Content="앱을 열면 DJMAX 자동 감지" Click="SimpleSettingChanged"/>
-        <CheckBox Name="KeepReview" Content="검토용 인식 영역 이미지 로컬 보관" Click="SimpleSettingChanged"/>
-        <TextBlock Text="게임이 활성화된 동안에만 작동합니다." Style="{StaticResource Field}"/>
-        <DockPanel Margin="0,8"><TextBlock Text="이번 곡 상태 표시 / 숨기기"/><TextBlock Text="Ctrl + Shift + F9" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{StaticResource Mint}"/></DockPanel>
-        <DockPanel Margin="0,8"><TextBlock Text="현재 결과 검토함에 담기"/><TextBlock Text="Ctrl + Shift + F8" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{StaticResource Mint}"/></DockPanel>
-        <TextBlock Name="HotkeyInfo" Style="{StaticResource Hint}" Foreground="{StaticResource Gold}" Margin="0,8,0,0"/>
-       </StackPanel>
-      </Border>
-     </StackPanel>
+    </Border>
+   </Grid>
+   <Border Name="Viewer" Background="#F508080A" Visibility="Collapsed" TextElement.Foreground="#F2F2F4" Padding="26,14,26,20">
+    <Grid>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <DockPanel Margin="0,0,0,12">
+      <Button DockPanel.Dock="Right" Content="×" Style="{StaticResource Quiet}" Foreground="White" FontSize="22" Click="CloseViewer"/>
+      <Button DockPanel.Dock="Right" Content="다음  ›" Style="{StaticResource Quiet}" Foreground="White" Click="NextCapture"/>
+      <Button DockPanel.Dock="Right" Content="‹  이전" Style="{StaticResource Quiet}" Foreground="White" Click="PreviousCapture"/>
+      <TextBlock Name="ViewerTitle" FontSize="17" FontWeight="SemiBold"/>
+     </DockPanel>
+     <ScrollViewer Name="PictureScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
+      <Grid><TextBlock Name="MissingImage" HorizontalAlignment="Center" Text="원본이 없거나 변경됐습니다."/><Image Name="Large" MouseLeftButtonUp="Zoom" Cursor="Hand"/></Grid>
+     </ScrollViewer>
+     <DockPanel Grid.Row="2" Margin="0,14,0,0">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+       <Button Name="OpenLinked" Content="기록 보기" Margin="3,0" Click="ViewLinked"/>
+       <Button Name="Actual" Content="원본 크기" Margin="3,0" Click="Zoom"/>
+       <Button Content="탐색기에서 보기" Margin="3,0" Click="ShowOriginal"/>
+       <Button Name="Keep" Content="보관" Margin="3,0" Click="KeepOriginal"/>
+       <Button Name="Remove" Content="삭제" Margin="3,0" Click="DeleteOriginal"/>
+      </StackPanel>
+      <StackPanel><TextBlock Name="ViewerSub"/><TextBlock Foreground="#B1B1BA" FontSize="13" Text="공유할 때 상대 닉네임이 보일 수 있습니다." Margin="0,3,0,0"/></StackPanel>
+     </DockPanel>
     </Grid>
-   </ScrollViewer>
+   </Border>
+   <Border Name="Toast" Background="{DynamicResource Ink}" HorizontalAlignment="Center" VerticalAlignment="Bottom" Padding="19,12" Margin="0,0,0,32" CornerRadius="7" Visibility="Collapsed" MaxWidth="700" IsHitTestVisible="False">
+    <TextBlock Name="ToastText" TextWrapping="Wrap" Foreground="{DynamicResource Bg}"/>
+   </Border>
   </Grid>
-  <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="28,0">
-   <DockPanel>
-    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right"><TextBlock Name="KeyHint" Style="{StaticResource Hint}" Text="Ctrl + Shift + F9    오버레이"/><Border Width="1" Height="14" Margin="17,0" Background="{StaticResource Line}"/><TextBlock x:Name="UserLabel" Style="{StaticResource Hint}"/></StackPanel>
-    <Ellipse x:Name="StatusDot" Fill="{StaticResource Mint}" Height="7" Width="7" Margin="0,0,10,0"/>
-    <TextBlock Name="Status" Style="{StaticResource Hint}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,0,18,0"/>
-   </DockPanel>
-  </Border>
-  <Border x:Name="Banner" Visibility="Collapsed" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Padding="22,13" Background="#243749" CornerRadius="10" BorderThickness="1" BorderBrush="#43647B" Margin="0,0,0,18" MaxWidth="750">
-    <TextBlock x:Name="Feedback" TextWrapping="Wrap"/>
-  </Border>
  </Grid>
 </Window>

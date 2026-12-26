@@ -1,0 +1,223 @@
+using System.Windows;
+using VTrack.Archive;
+using VTrack.Capture;
+using VTrack.Recognition;
+using VTrack.Storage;
+namespace VTrack;
+
+public partial class MainWindow
+{
+    readonly List<Task> tasks = [];
+    readonly SemaphoreSlim network = new(1,1);
+    readonly SemaphoreSlim assets = new(1,1);
+    bool started;
+    volatile bool requestFull;
+    volatile bool playing;
+    Feed? lastFeed;
+    string? hudKey;
+    string? syncIssue;
+
+    void Ui(Action action)
+    {
+        if (lifetime.IsCancellationRequested || Dispatcher.HasShutdownStarted) return;
+        Dispatcher.InvokeAsync(() => { if (!closing) action(); });
+    }
+    void BeginServices()
+    {
+        if (started || test || preferences.Profile <= 0) return;
+        started = true;
+        tasks.Add(Task.Run(async () =>
+        {
+            try { await store.Jackets.Load(catalog,null,null,lifetime.Token); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Ui(() => Notify("일부 재킷을 읽을 수 없습니다.")); }
+            Ui(() => { LoadCatalog(); Reload(); });
+            await loop.Run(lifetime.Token);
+        }));
+        tasks.Add(Task.Run(() => ProcessNetwork(lifetime.Token)));
+        tasks.Add(Task.Run(() => MaintainCatalog(lifetime.Token)));
+    }
+    void OnFrame(Feed f)
+    {
+        playing = f.Width > 0;
+        Ui(() =>
+        {
+            lastFeed = f;
+            result.Observe(f);
+            if (f.Width == 0 && f.Message.Contains("연결할 수 없")) ProblemMessage(f.Message);
+            else if (f.Width > 0 && Problem.Text.StartsWith("게임 화면")) ProblemMessage("");
+            if (f.DetectedNick is { } nick && preferences.ReadProfile && !editAccount)
+            {
+                Save(preferences.WithProfileName(nick));
+                ShowName();
+            }
+            if (!result.Visible(Environment.TickCount64) && overlay.IsVisible) overlay.Hide();
+        });
+    }
+    void OnSave(Play p)
+    {
+        var cfg = preferences;
+        if (p.Profile <= 0) return;
+        var db = catalog;
+        p = p with { Session = sessionId };
+        bool valid = p.Complete(db) && p.CanAuto(cfg);
+        if (!valid && string.IsNullOrWhiteSpace(p.Reason)) p = p with { Reason = "본인 또는 채보와 최종 기록을 확인해 주세요." };
+        try
+        {
+            var row = store.Save(p,db,!valid,valid,visibleResult:true);
+            if (row == null) return;
+            string? warning = store.Attach(row.Play);
+            Ui(() =>
+            {
+                if (preferences.Profile != row.Play.Profile) return;
+                if (cfg.ShowOverlay && preferences.ShowOverlay && !editAccount)
+                    result.Saved(row,Environment.TickCount64,preferences.OverlaySeconds);
+                if (warning != null) ProblemMessage(warning);
+                RefreshPlay(row.Play.Id); DrawOverlay();
+            });
+        }
+        catch (Exception ex)
+        {
+            Ui(() => ProblemMessage("기록을 저장하지 못했습니다. 저장 공간을 확인해 주세요. " + Sync.SafeError(ex)));
+        }
+    }
+    void UploadChanged(string id)
+    {
+        var latest = store.Get(id);
+        Ui(() =>
+        {
+            if (latest?.Play.Profile != preferences.Profile) return;
+            if (result.Id == id) result.Refresh(latest,Environment.TickCount64);
+            if (store.NeedsKey(preferences.Profile))
+            {
+                ProblemMessage("인증 파일을 다시 선택해 주세요.","파일 교체");
+                Reload();
+            }
+            else RefreshPlay(id);
+            DrawOverlay();
+        });
+    }
+    void DrawOverlay()
+    {
+        var pref = preferences;
+        var now = Environment.TickCount64;
+        var feed = lastFeed;
+        if (!pref.ShowOverlay || !result.Visible(now) || result.Current == null || feed == null || feed.Width == 0 ||
+            feed.Hwnd == 0 || Desktop.GetForegroundWindow() != feed.Hwnd || result.Current.Play.Profile != pref.Profile)
+        {
+            if (overlay.IsVisible) overlay.Hide();
+            if (feed?.Hwnd != Desktop.GetForegroundWindow() || !result.Visible(now)) result.Clear();
+            hudKey = null;
+            return;
+        }
+        string stamp = $"{result.Id}/{result.Current.Status}/{pref.GameNick}";
+        if (stamp != hudKey) { overlay.Populate(result.Current,pref.GameNick); hudKey = stamp; }
+        overlay.Place(Desktop.Client(feed.Hwnd),pref,Desktop.GetDpiForWindow(feed.Hwnd),feed.Layout with { Gear = result.Current.Play.Gear });
+    }
+
+    async Task ProcessNetwork(CancellationToken ct)
+    {
+        long due = 0;
+        int profile = 0;
+        int[]? retry = null;
+        bool full = false;
+        while (!ct.IsCancellationRequested)
+        {
+            bool processed = false;
+            await network.WaitAsync(ct);
+            try
+            {
+                var cfg = preferences;
+                if (cfg.Profile != profile) { profile = cfg.Profile; due = 0; retry = null; full = false; }
+                if (!store.NeedsKey(profile))
+                {
+                    processed = await sync.ProcessOne(cfg,catalog,ct);
+                    if (!processed && (requestFull || Environment.TickCount64 >= due))
+                    {
+                        if (requestFull) { retry = null; full = true; requestFull = false; }
+                        var info = await sync.Refresh(cfg,full,ct,retry);
+                        retry = info.Failed.Length > 0 ? info.Failed : null;
+                        if (retry == null) full = false;
+                        due = Environment.TickCount64 + (retry != null ? 45000L : 900000L);
+                        Ui(() =>
+                        {
+                            if (cfg.Profile != preferences.Profile) return;
+                            if (info.Nick != cfg.Nick) Save(preferences with { Nick = info.Nick });
+                            syncIssue = info.Failed.Length > 0 ? string.Join(" · ",info.Failed.Select(b => b + "B")) + " 다시 시도 예정" : null;
+                            SyncState.Text = syncIssue ?? $"4B · 5B · 6B · 8B    최고 기록 {store.RemoteCount(cfg.Profile):N0}개";
+                            SyncAgain.IsEnabled = true;
+                            if (store.NeedsKey(cfg.Profile))
+                            {
+                                ProblemMessage("닉네임과 인증 파일을 다시 확인해 주세요.","파일 교체");
+                                Reload();
+                            }
+                        });
+                    }
+                }
+                else Ui(() => SyncAgain.IsEnabled = true);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Ui(() => { SyncAgain.IsEnabled = true; SyncState.Text = Sync.SafeError(ex); });
+                due = Environment.TickCount64 + 45000;
+            }
+            finally { network.Release(); }
+            await Task.Delay(processed ? 450 : 1350,ct);
+        }
+    }
+    void SyncAll(object sender,RoutedEventArgs e)
+    {
+        if (store.NeedsKey(preferences.Profile)) { ReplaceAccount(sender,e); return; }
+        SyncState.Text = "전체 기록을 동기화하고 있습니다.";
+        SyncAgain.IsEnabled = false; requestFull = true;
+    }
+    async Task MaintainCatalog(CancellationToken ct)
+    {
+        await Task.Delay(4500,ct);
+        while (!ct.IsCancellationRequested)
+        {
+            long age = DateTimeOffset.UtcNow.ToUnixTimeSeconds()-store.LastSongs;
+            if (!playing && (age >= 86400 || age < 0 || store.Jackets.Count < catalog.Songs.Length))
+                await UpdateCatalog(false,ct);
+            await Task.Delay(TimeSpan.FromMinutes(10),ct);
+        }
+    }
+    void RefreshSongs(object sender,RoutedEventArgs e)
+    {
+        RefreshCatalog.IsEnabled = false;
+        tasks.Add(Task.Run(() => UpdateCatalog(true,lifetime.Token)));
+    }
+    async Task UpdateCatalog(bool manual,CancellationToken ct)
+    {
+        await assets.WaitAsync(ct);
+        try
+        {
+            Ui(() => { RefreshCatalog.IsEnabled = false; CatalogState.Text = "곡 목록을 확인하고 있습니다."; });
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (manual || now - store.LastSongs is < 0 or >= 86400)
+            {
+                var set = await api.Songs(ct);
+                try { store.UpdatePacks(await api.Packs(ct)); }
+                catch (Exception e) when (!ct.IsCancellationRequested && e is ApiFailure or HttpRequestException or InvalidDataException or System.Text.Json.JsonException or TaskCanceledException) { }
+                store.UpdateSongs(set.Json);
+                store.LastSongs = now;
+                catalog = store.Songs();
+            }
+            var changes = new Progress<JacketProgress>(status =>
+            {
+                if (status.Ready % 20 == 0) Ui(() => CatalogState.Text = $"재킷 {status.Ready:N0} / {status.Total:N0}장");
+            });
+            var loaded = await store.Jackets.Load(catalog,api,changes,ct,() => !manual && playing);
+            Ui(() =>
+            {
+                LoadCatalog(); Reload();
+                if (manual) Notify(loaded.Failed == 0 ? "곡 목록과 재킷을 갱신했습니다." : "받지 못한 재킷은 다음에 다시 시도합니다.");
+            });
+            if (!playing) await RecheckInbox(ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            Ui(() => { CatalogState.Text = "최근에 저장한 곡 목록을 사용합니다."; if (manual) Notify(Sync.SafeError(ex)); });
+        }
+        finally { assets.Release(); Ui(() => RefreshCatalog.IsEnabled = true); }
+    }
+}

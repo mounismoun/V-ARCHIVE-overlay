@@ -9,7 +9,7 @@ internal static partial class Program
         var reader = new ProfileReader();
         var first = new MenuProfile("ONLINE", "Player1");
         var other = new MenuProfile("FREESTYLE", "Player1");
-        var prefs = new Preferences { UserNo = 7, Nick = "Archive", AutoUpload = true };
+        var prefs = new Preferences { UserNo = 7, Nick = "Archive" };
         Check(prefs.ReadProfile, "empty name opts into detection");
         var manual = prefs with { GameNick = "Pinned" };
         Check(!manual.ReadProfile && manual.WithProfileName("Other") == manual, "preserve legacy manual entry");
@@ -19,14 +19,14 @@ internal static partial class Program
         var detected = reader.Observe(other, "", 2050);
         Check(detected == first.Name && !reader.Due(2500), "repeated name and cooldown");
         var saved = prefs.WithProfileName(detected!);
-        Check(saved is { GameNick: "Player1", Nick: "Archive", Profile: 7, ReadProfile: true, AutoUpload: true }, "separate game and archive");
+        Check(saved is { GameNick: "Player1", Nick: "Archive", Profile: 7, ReadProfile: true }, "separate game and archive");
         Check(Analyzer.SelectSide(saved, "other", "PLAYER1") == 2, "use detected identity in match");
-        saved = saved with { AutoOpen = true };
+        Check(saved.PinName("lock").ReleaseName() is { GameNick:"", FixedNick:"lock",DetectedNick:"Player1" },"reset pin before new automatic vote");
         Check(saved.WithProfileName("player1") == saved, "unchanged identity");
         var changed = first with { Name = "Player2" };
         for (int i = 0; i < 4; i++) Check(reader.Observe(changed, saved.GameNick, 8000+i*350) == null, "stronger rename check");
         string? renamed = reader.Observe(changed, saved.GameNick, 9500);
-        Check(renamed == changed.Name && saved.WithProfileName(renamed) is { GameNick: "Player2", AutoOpen: false, AutoUpload: true }, "rename disables automatic open uploads");
+        Check(renamed == changed.Name && saved.WithProfileName(renamed) is { GameNick: "Player2", DetectedNick: "Player2" }, "rename after five reads");
     }
 
     static int Menus(string expected, string freestyle, string online)

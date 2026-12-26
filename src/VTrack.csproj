@@ -10,7 +10,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>VTrack.ico</ApplicationIcon>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Product>VTrack</Product>
     <Description>DJMAX 플레이 기록 도우미</Description>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
@@ -22,7 +22,7 @@
     <PackageReference Include="OpenCvSharp4" Version="4.13.0.20260627" />
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20260627" />
     <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
-    <Content Include="Data\en.onnx;Data\korean.onnx;Data\en.txt;Data\korean.txt;Data\songs.json;Data\NOTICE.txt;Data\PaddleOCR-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Data\en.onnx;Data\korean.onnx;Data\en.txt;Data\korean.txt;Data\songs.json;Data\dlcs.json;Data\NOTICE.txt;Data\PaddleOCR-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="System.IO" />
     <Using Include="System.Net.Http" />
   </ItemGroup>

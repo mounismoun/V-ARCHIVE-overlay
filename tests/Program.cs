@@ -31,17 +31,54 @@ internal static partial class Program
         if (args[0] == "--jacket-cases") return JacketCases(args[1], args.Skip(2).ToArray());
         if (args[0] == "--menu-playback") return PlaybackProbe.Run(args[2], args[2], expectedNick: args[1]);
         if (args[0] == "--ui") { UI(args.ElementAtOrDefault(1), args.ElementAtOrDefault(2)); return 0; }
+        if (args[0] == "--cues") return Cues();
+        if (args[0] == "--battle-ocr") return BattleOcr();
+        if (args[0] == "--battle-playback") return BattlePlayback();
         if (args[0] == "--public")
         {
             using var api = new Archive.Api();
             var songs = api.Songs(default).GetAwaiter().GetResult().Songs;
-            var batch = api.Get("DEV", 6, default, 1, 0).GetAwaiter().GetResult();
-            Console.WriteLine($"GET OK {songs.Songs.Length} songs, user {batch.UserNo}, records {batch.Count}");
+            var packs = api.Packs(default).GetAwaiter().GetResult();
+            Console.WriteLine($"GET OK {songs.Songs.Length} songs, {packs.Length} DLCs");
+            foreach (int button in Format.Buttons)
+            {
+                var batch = api.Get("DEV",button,default,1).GetAwaiter().GetResult();
+                Console.WriteLine($"GET {batch.Button}B user {batch.UserNo} records {batch.Count}");
+            }
+            var song = api.Get("DEV",6,default,1,0).GetAwaiter().GetResult();
+            var delta = api.Get("DEV",6,default,1,since:DateTimeOffset.UtcNow.AddHours(-2).ToUnixTimeSeconds()).GetAwaiter().GetResult();
+            Console.WriteLine($"By title {song.Count} records, incremental {delta.Count}");
             return 0;
         }
         if (args.FirstOrDefault() == "--window") return WindowProbe.Run(args.ElementAtOrDefault(1));
         using var engine = new Analyzer();
         var db = Catalog.Load();
+        if (args[0] == "--lanes")
+        {
+            using var frame = Cv2.ImRead(args[1]);
+            int errors = 0;
+            if (args.Length > 2)
+            {
+                using var final = Cv2.ImRead(args[2]);
+                var panel = LayoutFinder.Find(final);
+                var regions = new List<Region>();
+                bool other = RoundEnd.HasFinishMark(final,panel with { Gear = 1 },regions);
+                bool own = RoundEnd.HasFinishMark(final,panel with { Gear = 3 },regions);
+                Console.WriteLine($"MAX COMBO left={other} right={own}");
+                if (other || !own) errors++;
+            }
+            foreach (int h in new[] { frame.Height,720,1080,1440 })
+            {
+                using var sample = frame.Resize(new Size(h * 16 / 9,h));
+                var a = engine.Read(sample,db,new());
+                var p = a.Result!;
+                int gear = engine.RateLane(sample,a.Layout,p.Left?.Rate,p.Right?.Rate);
+                int wrong = engine.RateLane(sample,a.Layout,p.Right?.Rate,p.Left?.Rate);
+                Console.WriteLine($"h={h} gear={gear} wrong={wrong} lead={p.Lead} dir={p.Leader} chart={p.ChartSeen}");
+                if (gear != 1 || wrong != 0) errors++;
+            }
+            return errors;
+        }
         if (args[0] == "--cached-cases")
         {
             var jackets = new Storage.JacketCache(args[1]);

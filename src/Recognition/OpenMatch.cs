@@ -76,6 +76,7 @@ internal sealed partial class Analyzer
             Title = song.Song?.Title, Name = song.Song?.Name ?? song.Label, Judge = "NM",
             Button = own?.Button, Pattern = own?.Pattern, Rate = own?.Rate, Breaks = own?.Breaks,
             Mc = own?.Mc, Raw = own?.Raw, Left = l.Data, Right = r.Data, Side = side,
+            IdentitySeen = side > 0 && named == side && marked == side, Player = prefs.GameNick,
             Trusted = trusted,
             Reason = song.Issue ?? (trusted ? "" : side == 0 ? "본인 기록 선택 필요" : named == 0 ? "게임 닉네임과 본인 기록 확인" : "오픈 매치 기록 확인")
         };

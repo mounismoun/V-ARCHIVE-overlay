@@ -3,13 +3,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Threading;
 using System.Windows.Media;
-using Microsoft.Win32;
+using System.Windows.Threading;
 using VTrack.Storage;
 using VTrack.Archive;
 using VTrack.Capture;
-using VTrack.Recognition;
 using VTrack.Ui;
 
 namespace VTrack;
@@ -17,389 +15,340 @@ namespace VTrack;
 public partial class MainWindow : Window
 {
     readonly Store store;
-    readonly Api api = new();
-    readonly Vault vault = new();
+    readonly Api api;
+    readonly Vault vault;
     readonly Sync sync;
     readonly MonitorLoop loop;
     readonly Overlay overlay;
-    internal string SessionId { get; } = Guid.NewGuid().ToString("N");
-    readonly DateTime started = DateTime.Now;
+    readonly ResultStatus result = new();
     readonly CancellationTokenSource lifetime = new();
-    readonly DispatcherTimer hudTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
-    readonly DispatcherTimer bannerTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    readonly DispatcherTimer hudTimer = new() { Interval = TimeSpan.FromMilliseconds(110) };
+    readonly DispatcherTimer toastTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    readonly string sessionId = Guid.NewGuid().ToString("N");
     readonly bool test;
-    readonly SemaphoreSlim syncLock = new(1);
-    CancellationTokenSource? monitorCancel;
-    Task? running, worker;
-    Task? importing, jacketWork;
-    CancellationTokenSource? jacketCancel;
-    bool ready, closing, closed, changing, keysActive;
-    bool hot8, hot9;
-    IntPtr handle;
     volatile Catalog catalog;
     volatile Preferences preferences;
-    Feed? feed;
-    bool previewing, pin, hidden;
-    long previewUntil;
-    readonly ResultStatus result = new();
-    List<LedgerRow> recent = [];
-    bool IsRunning => running != null && !running.IsCompleted;
-    bool Reviewing => ReviewTab.IsChecked == true;
-    internal MainWindow(Store data, bool forTest = false)
+    List<Row> history = [], inbox = [];
+    string? group;
+    int page;
+    bool ready, switching, descending = true, closing, closed;
+    readonly int[] periods = [0,0];
+    Row? detail;
+    IntPtr handle;
+    bool editAccount;
+    internal MainWindow(Store data,bool forTest = false,Api? client = null)
     {
         store = data; test = forTest;
         preferences = store.Settings;
         catalog = store.Songs();
-        sync = new(store, api, vault);
+        api = client ?? new();
+        vault = new(store);
+        sync = new(store,api,vault);
+        Palette.Apply(store.Dark);
         InitializeComponent();
         overlay = new() { Jackets = store.Jackets };
-        loop = new MonitorLoop(() => catalog, () => preferences, OnFrame, OnSave);
-        Gear.ItemsSource = new[] { "자동 감지", "왼쪽", "가운데", "오른쪽" };
-        Side.ItemsSource = new[] { "닉네임 자동 인식", "왼쪽 기록", "오른쪽 기록" };
-        Corner.ItemsSource = new[] { "왼쪽 위", "오른쪽 위", "왼쪽 아래", "오른쪽 아래" };
-        Filter.ItemsSource = new[] { "모든 버튼", "4B", "5B", "6B", "8B" };
-        Filter.SelectedIndex = 0;
+        loop = new MonitorLoop(() => catalog,() => preferences,OnFrame,OnSave,leaveResult:store.LeaveResult);
+        sync.StatusChanged += UploadChanged;
+        SourceInitialized += (_,_) =>
+        {
+            handle = new WindowInteropHelper(this).Handle;
+            Desktop.DarkTitle(handle,store.Dark);
+        };
         var work = SystemParameters.WorkArea;
-        if (work.Height < Height) Height = work.Height;
-        if (work.Width < Width) Width = work.Width;
-        SessionTime.Text = started.ToString("HH:mm") + " 시작";
-        ApplySettings();
-        Navigate(HomeTab, new RoutedEventArgs());
-        UpdateButtons();
-        RenderData();
-        ready = true;
-        SourceInitialized += InitializeDesktop;
-        Loaded += LoadedWindow;
+        Width = Math.Min(Width,work.Width);
+        Height = Math.Min(Height,work.Height);
+        PreviewKeyDown += Keys;
         Closing += ClosingWindow;
-        bannerTimer.Tick += (_, _) => { Banner.Visibility = Visibility.Collapsed; bannerTimer.Stop(); };
-        hudTimer.Tick += (_, _) => DrawOverlay();
-    }
-    void InitializeDesktop(object? sender, EventArgs args)
-    {
-        handle = new WindowInteropHelper(this).Handle;
-        Desktop.DarkTitle(handle);
-        if (test) return;
-        HwndSource.FromHwnd(handle)?.AddHook(HandleKey);
-    }
-    void Hotkeys(bool active)
-    {
-        if (test || active == keysActive) return;
-        keysActive = active;
-        if (!active)
+        hudTimer.Tick += (_,_) => DrawOverlay();
+        toastTimer.Tick += (_,_) => { Toast.Visibility = Visibility.Collapsed; toastTimer.Stop(); };
+        refreshTimer.Tick += (_,_) => { if (page < 2 && periods[page] > 0) FilterPage(); };
+        InitSettings();
+        PlayFilter.Changed += RefreshHistory;
+        TrendFilter.Changed += RefreshTrend;
+        ImageFilter.Changed += RefreshGallery;
+        Chart.Picked += SelectPoint;
+        ImageOrder.ItemsSource = new[] { "최신순","오래된 순" };
+        ImageOrder.SelectedIndex = 0;
+        AllImages.IsChecked = true;
+        LoadCatalog();
+        ApplySettings();
+        bool connected = preferences.Profile > 0 && (test || vault.Migrate(preferences.Profile));
+        ready = true;
+        if (connected) EnterApp();
+        else StartSetup(false,false);
+        Loaded += (_,_) =>
         {
-            if (hot8) Desktop.UnregisterHotKey(handle, 8);
-            if (hot9) Desktop.UnregisterHotKey(handle, 9);
-            hot8 = hot9 = false;
-            return;
-        }
-        HotkeyInfo.Text = "";
-        foreach (int n in new[] { 8, 9 })
-        {
-            bool ok = Desktop.RegisterHotKey(handle, n, 0x4006, (uint)(0x6F + n));
-            if (n == 8) hot8 = ok; else hot9 = ok;
-            if (!ok) HotkeyInfo.Text += $"Ctrl + Shift + F{n} 키를 사용할 수 없습니다. ";
-        }
+            if (test) return;
+            hudTimer.Start();
+            refreshTimer.Start();
+            if (connected) BeginServices();
+            if (store.Backup != null) Notify("이전 기록을 백업하고 새 버전으로 옮겼습니다.");
+        };
     }
-    async void LoadedWindow(object sender, RoutedEventArgs args)
+
+    static Visibility ShowWhen(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+    void LoadCatalog()
     {
-        if (test) return;
-        hudTimer.Start();
-        jacketWork = RefreshJackets(false, lifetime.Token);
-        await jacketWork;
+        foreach (var bar in new[] { PlayFilter, TrendFilter, ImageFilter }) bar.Load(catalog);
+        CatalogState.Text = $"수록곡 {catalog.Songs.Length:N0}곡    재킷 {store.Jackets.Count:N0}장";
+    }
+    void ResizeSurface(object sender,SizeChangedEventArgs e)
+    {
+        double scale = Math.Min(1,Math.Min(e.NewSize.Width / 1120,e.NewSize.Height / 690));
+        if (scale > 0 && Surface != null)
+            Surface.LayoutTransform = scale >= 1 ? Transform.Identity : new ScaleTransform(scale,scale);
+    }
+    void Notify(string text)
+    {
         if (closing) return;
-        if (preferences.AutoStart) await ToggleMonitor();
-        worker = Task.Run(() => BackgroundSync(lifetime.Token));
+        ToastText.Text = text;
+        Toast.Visibility = Visibility.Visible;
+        toastTimer.Stop(); toastTimer.Start();
     }
-    async void ClosingWindow(object? sender, CancelEventArgs e)
+    void ProblemMessage(string message,string action = "설정 열기")
+    {
+        Problem.Text = message;
+        ProblemBar.Visibility = ShowWhen(message.Length > 0);
+        Fix.Content = action;
+    }
+    void FixProblem(object sender,RoutedEventArgs e)
+    {
+        if (store.NeedsKey(preferences.Profile)) ReplaceAccount(sender,e);
+        else SettingsTab.IsChecked = true;
+    }
+    void Keys(object sender,KeyEventArgs e)
+    {
+        if (Viewer.IsVisible)
+        {
+            if (e.Key == Key.Escape) CloseViewer(sender,e);
+            else if (e.Key == Key.Left) PreviousCapture(sender,e);
+            else if (e.Key == Key.Right) NextCapture(sender,e);
+            else return;
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            if (Details.IsVisible) CloseDetails(sender,e);
+            else if (Setup.IsVisible && editAccount && Connect.IsEnabled) BackToAccount(sender,e);
+        }
+        else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control && Main.IsVisible && !Details.IsVisible)
+        {
+            var box = page switch { 0 => PlayFilter.Query,1 => TrendFilter.Query,2 => CorrectionSearch,3 => ImageFilter.Query,_ => null };
+            if (box == null) return;
+            box.Focus(); box.SelectAll(); e.Handled = true;
+        }
+    }
+    void EnterApp()
+    {
+        Main.Visibility = Visibility.Visible; Main.IsEnabled = true;
+        Setup.Visibility = Visibility.Collapsed;
+        Connect.IsDefault = false;
+        editAccount = false;
+        ApplySettings();
+        Reload();
+        HomeTab.IsChecked = true;
+        if (store.NeedsKey(preferences.Profile)) ProblemMessage("인증 파일을 다시 선택해 주세요.","파일 교체");
+    }
+    void Navigate(object sender,RoutedEventArgs e)
+    {
+        if (!ready || sender is not RadioButton button || !int.TryParse(button.Tag?.ToString(), out page)) return;
+        var pages = new FrameworkElement[] { History,Growth,Reviews,Gallery,Settings };
+        for (int i = 0; i < pages.Length; i++) pages[i].Visibility = ShowWhen(page == i);
+        Heading.Text = new[] { "플레이 기록","성장 추이","검토함","캡처본","설정" }[page];
+        Periods.Visibility = ShowWhen(page <= 1);
+        GalleryActions.Visibility = ShowWhen(page == 3);
+        ReviewTotal.Visibility = ShowWhen(page == 2);
+        if (page <= 1)
+        {
+            switching = true;
+            ((RadioButton)((StackPanel)Periods.Child).Children[periods[page]]).IsChecked = true;
+            switching = false;
+        }
+        FilterPage();
+    }
+    void PeriodChanged(object sender,RoutedEventArgs e)
+    {
+        if (!ready || switching || page > 1) return;
+        periods[page] = int.Parse((string)((RadioButton)sender).Tag);
+        FilterPage();
+    }
+    void FilterPage()
+    {
+        if (!ready) return;
+        switch (page)
+        {
+            case 0: RefreshHistory(); break;
+            case 1: RefreshTrend(); break;
+            case 2: FillReviews(); break;
+            case 3: RefreshGallery(); break;
+            case 4: ShowStorage(); break;
+        }
+    }
+    internal void Reload()
+    {
+        if (!ready || closing) return;
+        int id = preferences.Profile;
+        history = store.Recent(id).Select(r => new Row(r,catalog)).ToList();
+        inbox = store.Recent(id,true).Select(r => new Row(r,catalog)).ToList();
+        DisplayLedger();
+    }
+    // A server response changes one play. Keep the existing objects for the other
+    // rows, especially in long histories and while a user is working in Review.
+    void RefreshPlay(string id)
+    {
+        if (!ready || closing) return;
+        var entry = store.Get(id);
+        if (entry?.Play.Profile != preferences.Profile) return;
+        if (inbox.Any(r => r.Play.Id == id)) inbox = inbox.Where(r => r.Play.Id != id).ToList();
+        history.RemoveAll(r => r.Play.Id == id);
+        if (entry.Status != States.Excluded)
+        {
+            var row = new Row(entry,catalog);
+            var target = entry.Status == States.Review ? inbox = [..inbox] : history;
+            int index = target.FindIndex(r => r.Play.At < row.Play.At ||
+                r.Play.At == row.Play.At && string.CompareOrdinal(r.Play.Id,row.Play.Id) < 0);
+            target.Insert(index < 0 ? target.Count : index,row);
+        }
+        DisplayLedger();
+    }
+    void DisplayLedger()
+    {
+        ReviewCount.Text = inbox.Count > 0 ? inbox.Count.ToString() : "";
+        ReviewTotal.Text = $"확인할 기록 {inbox.Count:N0}건";
+        if (detail != null && Details.IsVisible && history.Find(r => r.Play.Id == detail.Play.Id) is { } row) ShowDetails(row);
+        FilterPage();
+    }
+    static ScrollViewer? ScrollHost(DependencyObject parent)
+    {
+        for (int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent,i);
+            if (child is ScrollViewer view) return view;
+            if (ScrollHost(child) is { } nested) return nested;
+        }
+        return null;
+    }
+    static void ReplaceList<T>(ListBox list,List<T> items)
+    {
+        var view = ScrollHost(list);
+        double offset = view?.VerticalOffset ?? 0;
+        list.ItemsSource = items;
+        if (offset > 0 && items.Count > 0) view?.ScrollToVerticalOffset(offset);
+    }
+    void HistoryViewportChanged(object sender,ScrollChangedEventArgs e)
+    {
+        if (e.OriginalSource is ScrollViewer view && view.ViewportWidth > 0)
+            HistoryHeader.Padding = new Thickness(10,11,10 + Math.Max(0,HistoryList.ActualWidth-view.ViewportWidth),11);
+    }
+    void RefreshHistory()
+    {
+        if (!ready) return;
+        var matches = (PlayFilter.Values with { Period = periods[0] }).Apply(history,DateTimeOffset.Now);
+        if (group != null) matches = matches.Where(r => r.Play.MatchId == group);
+        var items = (descending ? matches : matches.Reverse()).ToList();
+        LeaveMatch.Visibility = ShowWhen(group != null);
+        PlayCount.Text = items.Count.ToString("N0");
+        if (HistoryList.ItemsSource is not List<Row> old || !old.SequenceEqual(items))
+        {
+            var selected = (HistoryList.SelectedItem as Row)?.Play.Id;
+            ReplaceList(HistoryList,items);
+            if (selected != null) HistoryList.SelectedItem = items.Find(r => r.Play.Id == selected);
+        }
+        NoHistory.Visibility = ShowWhen(items.Count == 0);
+        NoHistory.Text = history.Count == 0 ? "아직 이 PC에 저장된 플레이가 없습니다.\nVTrack을 켜 두고 DJMAX에서 한 곡을 플레이해 보세요." : "선택한 조건에 맞는 플레이가 없습니다.";
+    }
+    void SortHistory(object sender,RoutedEventArgs e)
+    {
+        descending = !descending;
+        Order.Content = descending ? "최근 플레이  ↓" : "오래된 플레이  ↑";
+        RefreshHistory();
+    }
+    void ClearMatch(object sender,RoutedEventArgs e) { group = null; RefreshHistory(); }
+    void PickHistory(object sender,MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject o && ItemsControl.ContainerFromElement(HistoryList,o) is ListBoxItem { DataContext: Row r })
+            ShowDetails(r);
+    }
+    void HistoryKey(object sender,KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && HistoryList.SelectedItem is Row r) ShowDetails(r);
+    }
+    internal void ShowDetails(Row r)
+    {
+        detail = r;
+        var p = r.Play;
+        DetailName.Text = r.Name; DetailName.ToolTip = r.Name;
+        DetailAuthor.Text = $"{r.Author}    ·    {r.Dlc}";
+        DetailTime.Text = $"{r.Date:yyyy.MM.dd  HH:mm:ss}    ·    {r.Mode}";
+        DetailChart.Text = r.FullChart;
+        DetailCover.Source = r.Jacket;
+        DetailRate.Text = r.Rate + (p.Raw == null ? "" : $"     ·     {p.Raw:N0}점");
+        DetailBest.Text = p.Prior == null ? "비교 기록 없음" : $"{(p.RemoteBasis ? "V-ARCHIVE" : "로컬")}    {Format.Rate(p.Prior)}     {r.Change}";
+        DetailCombo.Text = r.Combo + (p.Breaks == 0 ? "     ·     BREAK 0" : "");
+        DetailState.Text = r.Status;
+        DetailNote.Text = string.Join("  ·  ",new[] { r.Note,p.Evidence }.Where(v => !string.IsNullOrWhiteSpace(v)));
+        bool has = Pictures(p).Count > 0;
+        DetailPictures.IsEnabled = has;
+        DetailPictures.Content = has ? "캡처본 보기" : "원본 없음";
+        GroupMatch.Visibility = ShowWhen(p.MatchId != null);
+        Main.IsEnabled = false;
+        if (!Details.IsVisible)
+        {
+            Details.Visibility = Visibility.Visible;
+            Details.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        }
+    }
+    void ShadeClick(object sender,MouseButtonEventArgs e) { if (e.OriginalSource == Details) CloseDetails(sender,e); }
+    void CloseDetails(object sender,RoutedEventArgs e)
+    {
+        Main.IsEnabled = true;
+        Details.Visibility = Visibility.Collapsed;
+        detail = null;
+    }
+    void DetailMatch(object sender,RoutedEventArgs e)
+    {
+        group = detail?.Play.MatchId;
+        CloseDetails(sender,e);
+        periods[0] = 0;
+        PlayFilter.Reset(false);
+        HomeTab.IsChecked = true;
+        Navigate(HomeTab,e);
+    }
+    void DetailGrowth(object sender,RoutedEventArgs e)
+    {
+        var r = detail!;
+        CloseDetails(sender,e);
+        if (page != 1)
+        {
+            TrendFilter.Reset(false);
+            periods[1] = 0;
+        }
+        trendKey = r.Key;
+        trendPlay = r.Play.Id;
+        GrowthTab.IsChecked = true;
+        Navigate(GrowthTab,e);
+    }
+    void DetailCapture(object sender,RoutedEventArgs e)
+    {
+        if (detail != null) ShowViewer(Pictures(detail.Play),0);
+    }
+
+    async void ClosingWindow(object? sender,CancelEventArgs args)
     {
         if (closed) return;
-        e.Cancel = true;
+        args.Cancel = true;
         if (closing) return;
         closing = true;
-        IsEnabled = false;
-        hudTimer.Stop(); bannerTimer.Stop();
+        hudTimer.Stop(); refreshTimer.Stop(); toastTimer.Stop();
         overlay.Close();
-        Hotkeys(false);
-        lifetime.Cancel(); monitorCancel?.Cancel();
-        try
-        {
-            await Task.WhenAll(running ?? Task.CompletedTask, worker ?? Task.CompletedTask, importing ?? Task.CompletedTask, jacketWork ?? Task.CompletedTask);
-            await syncLock.WaitAsync();
-        }
+        lifetime.Cancel();
+        try { await Task.WhenAll(tasks.ToArray()); }
         catch (OperationCanceledException) { }
-        catch (Exception) { }
-        monitorCancel?.Dispose();
-        loop.Dispose(); store.Dispose(); api.Dispose(); lifetime.Dispose();
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
+        loop.Dispose(); api.Dispose(); store.Dispose();
+        lifetime.Dispose();
         closed = true;
         _ = Dispatcher.BeginInvoke(Close);
-    }
-    IntPtr HandleKey(IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled)
-    {
-        if (message == 0x0312 && feed is { Hwnd: var game } && game != 0 && Desktop.GetForegroundWindow() == game && IsRunning)
-        {
-            if ((int)w == 8) loop.Request();
-            if ((int)w == 9)
-            {
-                if (pin || overlay.IsVisible) { pin = false; hidden = true; }
-                else { pin = true; hidden = false; }
-            }
-            handled = true;
-        }
-        return 0;
-    }
-    void DrawOverlay()
-    {
-        long now = Environment.TickCount64;
-        if (previewing && now >= previewUntil)
-        {
-            previewing = false; PreviewButton.Content = "오버레이 미리보기"; RenderHud();
-        }
-        var f = feed;
-        Hotkeys(IsRunning && f != null && f.Hwnd != 0 && Desktop.GetForegroundWindow() == f.Hwnd);
-        if (previewing && Desktop.GetForegroundWindow() == handle)
-        {
-            overlay.Place(Desktop.Client(handle), preferences, Desktop.GetDpiForWindow(handle), default); return;
-        }
-        if (!IsRunning || f == null || f.Hwnd == 0 || Desktop.GetForegroundWindow() != f.Hwnd || hidden ||
-            !(pin || preferences.ShowOverlay && result.Visible(now)))
-        {
-            if (overlay.IsVisible) overlay.Hide();
-            return;
-        }
-        overlay.Place(Desktop.Client(f.Hwnd), preferences, Desktop.GetDpiForWindow(f.Hwnd), f.Layout);
-    }
-    void PreviewClick(object sender, RoutedEventArgs e)
-    {
-        previewing = !previewing;
-        previewUntil = Environment.TickCount64 + 7000;
-        PreviewButton.Content = previewing ? "미리보기 닫기" : "오버레이 미리보기";
-        RenderHud();
-        DrawOverlay();
-    }
-    void Notify(string message)
-    {
-        if (closing) return;
-        Feedback.Text = message; Banner.Visibility = Visibility.Visible;
-        bannerTimer.Stop(); bannerTimer.Start();
-    }
-    void OnFrame(Feed f)
-    {
-        if (closing) return;
-        Dispatcher.InvokeAsync(() =>
-        {
-            if (!IsRunning || closing) return;
-            feed = f;
-            if (f.DetectedNick != null) AcceptProfileName(f.DetectedNick);
-            if (result.Observe(f, Environment.TickCount64)) RenderHud();
-            Status.Text = f.Width > 0 ? $"{f.Message}    ·    {f.Width} × {f.Height}" + (f.Layout.Gear == 0 ? "" : $"    ·    기어 {GearLabel(f.Layout.Gear)}") : f.Message;
-            StatusDot.Fill = f.Width > 0 ? Row.Mint : Row.Gold;
-            if (f.Scan != null) ShowScan(f);
-            else if (f.Width > 0 && Preview.Source == null) ScanSize.Text = $"{f.Width} × {f.Height} · {f.Layout.Label}";
-        });
-    }
-    static string GearLabel(int g) => g switch { 1 => "왼쪽", 2 => "가운데", 3 => "오른쪽", _ => "탐색 중" };
-    void ShowScan(Feed f)
-    {
-        string data = $"{f.Width} × {f.Height}  ·  {f.Layout.Label}";
-        var area = f.Layout.Frame;
-        if (area.Width > 0) data += $"\n{(f.Layout.Kind == Screen.Round ? "점수판" : "분석 영역")} {area.Width} × {area.Height}";
-        if (f.Hwnd != 0) data += $"  ·  {f.TimeMs} ms";
-        ScanSize.Text = data;
-        ScanDetail.Text = f.Scan?.Detail ?? f.Message;
-        if (f.Scan?.Result is { } p)
-        {
-            ScanDetail.Text = $"{p.Name}\n{p.ChartLabel}\n" + (p.Battle ?
-                (p.OpenMatch ? p.Mode : $"기어 {GearLabel(p.Gear)}   ·   라운드 {p.Round}") +
-                $"\n왼쪽   {Format.Rate(p.Left?.Rate)}   BREAK {p.Left?.Breaks}" +
-                (p.MainPanel ? "" : $"\n오른쪽   {Format.Rate(p.Right?.Rate)}   BREAK {p.Right?.Breaks}") :
-                $"{Format.Rate(p.Rate)}    {p.Combo}\n원점수  {p.Raw?.ToString() ?? "미확인"}") +
-                (p.Trusted ? "" : "\n" + p.Reason);
-            if (f.Retrying > 0) ScanDetail.Text += "\n" + f.Message;
-            else if (!p.Conflict && p.Jacket != null) ScanDetail.Text += "\n" + p.SongCheck;
-        }
-        if (f.Preview != null) { Preview.Source = f.Preview; NoPreview.Visibility = Visibility.Collapsed; }
-    }
-    void OnSave(Play p)
-    {
-        var cfg = preferences;
-        if (cfg.Profile != p.Profile) return;
-        var row = store.Save(p with { Session = SessionId }, catalog, !p.Trusted || !p.Complete(catalog), cfg.AutoUpload && cfg.Buttons.Contains(p.Button ?? 0));
-        if (row == null || closing) return;
-        Dispatcher.InvokeAsync(() =>
-        {
-            if (closing || preferences.Profile != row.Play.Profile) return;
-            result.Saved(row, Environment.TickCount64);
-            RenderData();
-        });
-    }
-    void UpdateButtons()
-    {
-        MonitorText.Text = IsRunning ? "감지 중지" : "감지 시작";
-        MonitorIcon.Text = IsRunning ? "\uE71A" : "\uE768";
-        Toggle.Background = IsRunning ? Row.Make(37, 45, 64) : Row.Mint;
-        Toggle.Foreground = IsRunning ? Brushes.White : Row.Make(8, 31, 32);
-        if (!IsRunning) Hotkeys(false);
-        Status.Text = IsRunning ? "DJMAX 연결 준비 중" : "자동 감지가 꺼져 있습니다";
-        StatusDot.Fill = IsRunning ? Row.Gold : Row.Soft;
-    }
-    async Task ToggleMonitor()
-    {
-        Toggle.IsEnabled = false;
-        try
-        {
-            if (IsRunning)
-            {
-                monitorCancel!.Cancel();
-                await running!;
-                feed = null; pin = hidden = false; result.Clear(); RenderHud();
-            }
-            else
-            {
-                monitorCancel?.Dispose();
-                monitorCancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                var token = monitorCancel.Token;
-                running = Task.Run(() => loop.Run(token));
-            }
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) { Notify(Sync.SafeError(ex)); }
-        finally { Toggle.IsEnabled = true; UpdateButtons(); }
-    }
-    async void ToggleClick(object sender, RoutedEventArgs e) => await ToggleMonitor();
-    void Navigate(object sender, RoutedEventArgs e)
-    {
-        if (HistoryPage == null || SettingsPage == null) return;
-        HistoryPage.Visibility = sender == HomeTab || sender == ReviewTab ? Visibility.Visible : Visibility.Collapsed;
-        ScanPage.Visibility = sender == ScanTab ? Visibility.Visible : Visibility.Collapsed;
-        SettingsPage.Visibility = sender == OptionsTab ? Visibility.Visible : Visibility.Collapsed;
-        Hero.Visibility = Reviewing ? Visibility.Collapsed : Visibility.Visible;
-        Toolbar.Margin = Reviewing ? new Thickness(0, 0, 0, 14) : new Thickness(0, 20, 0, 14);
-        AddButton.Visibility = Reviewing ? Visibility.Collapsed : Visibility.Visible;
-        if (ready)
-        {
-            if (sender == OptionsTab) LinkLabels();
-            Search.Clear(); Filter.SelectedIndex = 0;
-            RenderData();
-        }
-    }
-    void RenderData()
-    {
-        int id = preferences.Profile;
-        recent = store.Recent(id, false, null, 5);
-        var counts = store.Counts(id);
-        int reviewCount = store.Recent(id, true, null, -1).Count(r => r.Play.HasReading);
-        ReviewTab.Content = reviewCount == 0 ? "검토함" : $"검토함  {reviewCount}";
-        var sessionPlays = store.Recent(id, false, SessionId, -1);
-        int best = sessionPlays.Count(r => r.Play.Improved);
-        PlayCount.Text = sessionPlays.Count.ToString();
-        BestCount.Text = best.ToString();
-        ComboCount.Text = sessionPlays.Count(r => r.Play.Mc == true).ToString();
-        PlaySummary.Text = $"PERFECT PLAY  {sessionPlays.Count(r => r.Play.Rate == 10000)}     ·     전송 대기  {counts.Pending}     ·     검토  {reviewCount}";
-        UserLabel.Text = preferences.Profile == 0 ? "로컬 전용" : $"{preferences.Nick}   ·   " + (preferences.AutoUpload ? "자동 업로드" : "수동 업로드");
-        HeroJacket.Source = store.Jackets.Image(recent.FirstOrDefault()?.Play.Title);
-        if (recent.FirstOrDefault() is { } first)
-        {
-            var row = new Row(first); var p = row.Play;
-            ScoreLine.Visibility = Visibility.Visible;
-            HeroTag.Text = $"최근 플레이    /    {p.ChartLabel}";
-            HeroTitle.Text = p.Name;
-            HeroScore.Text = row.Rate;
-            HeroDiff.Text = row.Change; HeroDiff.Foreground = row.DiffColor;
-            HeroSub.Text = $"{row.Combo}   ·   {row.Status}" + (p.Prior == null ? "" : $"   ·   이전 최고 {Format.Rate(p.Prior)}");
-        }
-        else
-        {
-            ScoreLine.Visibility = Visibility.Collapsed;
-            HeroTag.Text = "기록 준비";
-            HeroTitle.Text = "첫 플레이를 기다리고 있어요";
-            HeroSub.Text = "DJMAX를 창 모드 또는 보더리스로 실행하세요.\n프리스타일 결과 화면에서 기록이 자동 저장됩니다.";
-            HeroScore.Text = HeroDiff.Text = "";
-        }
-        RenderHud(); RenderList();
-    }
-    void RenderHud()
-    {
-        var row = result.Id == null ? null : store.Get(result.Id);
-        if (row?.Play.Profile != preferences.Profile) row = null;
-        result.Refresh(row, Environment.TickCount64);
-        if (previewing && Desktop.GetForegroundWindow() == handle)
-            overlay.Populate(new LedgerRow(new Play { Name = "DIE IN", Title = 553, Button = 6, Pattern = "SC", Judge = "NM", Rate = 9957, Mc = true, Prior = 9942 }, States.Posted, ""), "미리보기");
-        else overlay.Populate(row, result.Phase, result.Candidate);
-    }
-    void RenderList()
-    {
-        if (PlayList == null) return;
-        int? filter = Filter.SelectedIndex > 0 ? Format.Buttons[Filter.SelectedIndex - 1] : null;
-        var query = Search.Text.Trim();
-        Placeholder.Visibility = query.Length == 0 ? Visibility.Visible : Visibility.Hidden;
-        ListTitle.Text = Reviewing ? "확인이 필요한 기록" : "전체 기록";
-        ShowEmpty.Visibility = Reviewing ? Visibility.Visible : Visibility.Collapsed;
-        var rows = store.Recent(preferences.Profile, Reviewing, null, -1)
-            .Where(r => !Reviewing || ShowEmpty.IsChecked == true || r.Play.HasReading)
-            .Where(r => (!filter.HasValue || r.Play.Button == filter) && r.Play.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
-            .Select(r => new Row(r, store.Jackets)).ToList();
-        PlayList.ItemsSource = rows;
-        ListCount.Text = rows.Count + "건";
-        Empty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        bool filtered = filter.HasValue || query.Length > 0;
-        EmptyTitle.Text = filtered ? "조건에 맞는 기록이 없습니다" : Reviewing ? "검토할 기록이 없습니다" : "아직 저장된 기록이 없습니다";
-        EmptyText.Text = filtered ? "버튼이나 검색어를 바꿔 보세요." : Reviewing ? "불확실한 판독과 직접 불러온 이미지는 여기에서 확인합니다." : "결과 스크린샷을 끌어 놓으면 게임 없이도 인식을 확인할 수 있어요.";
-        KeyHint.Text = rows.Count > 0 ? "두 번 클릭    상세 / 확인" : "Ctrl + Shift + F9    오버레이";
-    }
-    void ShowEmptyClick(object sender, RoutedEventArgs e) => RenderList();
-    void FilterChanged(object sender, SelectionChangedEventArgs e) { if (ready) RenderList(); }
-    void SearchChanged(object sender, TextChangedEventArgs e) { if (ready) RenderList(); }
-    void RowOpen(object sender, MouseButtonEventArgs e) { if (PlayList.SelectedItem is Row r) Edit(r.Data); }
-    void RowKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter && PlayList.SelectedItem is Row r) Edit(r.Data); }
-    void AddClick(object sender, RoutedEventArgs e) => Edit(null);
-    void Edit(LedgerRow? row)
-    {
-        var dialog = new RecordWindow(catalog, store, preferences, SessionId, row) { Owner = this };
-        if (dialog.ShowDialog() == true)
-        {
-            RenderData(); Notify(dialog.ActionText);
-        }
-    }
-    void ImportClick(object sender, RoutedEventArgs e)
-    {
-        var dlg = new OpenFileDialog { Filter = "DJMAX 스크린샷|*.png;*.jpg;*.jpeg;*.bmp;*.webp", Multiselect = true };
-        if (dlg.ShowDialog(this) == true) StartImport(dlg.FileNames);
-    }
-    void OnDrop(object sender, DragEventArgs e)
-    {
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) StartImport(paths);
-    }
-    void StartImport(string[] files)
-    {
-        if (importing is { IsCompleted: false }) { Notify("이미지를 분석하고 있습니다."); return; }
-        importing = Import(files);
-    }
-    async Task Import(string[] files)
-    {
-        int added = 0, skip = 0, failed = 0, profile = preferences.Profile;
-        foreach (var path in files)
-        {
-            if (closing || profile != preferences.Profile) break;
-            try
-            {
-                if (!new[] { ".png", ".jpg", ".jpeg", ".webp", ".bmp" }.Contains(Path.GetExtension(path).ToLowerInvariant()) || new FileInfo(path).Length > 48 * 1024 * 1024)
-                { failed++; continue; }
-                var f = await Task.Run(() => loop.Inspect(path));
-                if (closing || profile != preferences.Profile) break;
-                ShowScan(f);
-                if (f.Scan?.Result is not { } play) { failed++; continue; }
-                foreach (var item in f.Scan.Rounds ?? [play])
-                {
-                    var stored = store.Save(item with { Session = SessionId, At = new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds() }, catalog, true, false);
-                    if (stored != null) added++; else skip++;
-                }
-            }
-            catch (Exception) { failed++; }
-        }
-        if (closing) return;
-        if (added > 0) ReviewTab.IsChecked = true;
-        else if (failed > 0) ScanTab.IsChecked = true;
-        RenderData();
-        Notify($"검토함 추가 {added}건    ·    중복 {skip}건    ·    미인식 {failed}건" + (added > 0 ? "    /    두 번 클릭해 확인하세요." : ""));
     }
 }

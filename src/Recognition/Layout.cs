@@ -117,6 +117,7 @@ internal static class LayoutFinder
             return new Layout(Screen.MatchResult, new Rect(0, 0, img.Width, img.Height), 0);
         var headers = contours.Concat(bars).Select(c => Cv2.BoundingRect(c)).Where(r => r.Width > small.Height * .12 && r.Width < small.Height * .72
             && r.Width >= 55 && r.Width > r.Height * 5.35 && r.Width < r.Height * 9.6).Distinct().OrderBy(r => Math.Abs((r.X + r.Width / 2d) / small.Width - (g == 2 ? .18 : .50)));
+        Layout? panel = null;
         foreach (var head in headers)
         {
             double s = head.Width / 222d;
@@ -129,8 +130,15 @@ internal static class LayoutFinder
                 White(img, lay.Field(83, 161, 61, 32)) < .24) continue;
             // Yellow RATE chip and red BREAK chip. These stay in the middle even when the lead changes.
             if (!HasChip(img, lay.Field(89, 341, 50, 20), false) || !HasChip(img, lay.Field(88, 374, 52, 23), true)) continue;
-            return lay with { Gear = g };
+            if (panel is { } seen)
+            {
+                if (Math.Abs(seen.Frame.X - x) > w * .08 || Math.Abs(seen.Frame.Y - y) > h * .06)
+                    return new Layout(Screen.Other, new Rect(0, 0, img.Width, img.Height), g);
+                continue;
+            }
+            panel = lay with { Gear = g };
         }
+        if (panel != null) return panel.Value;
         // Freestyle selection has a bright cyan highlight on the right, jacket and difficulty tabs on the left.
         if (img.Width >= img.Height)
             foreach (var game in Frames(img))

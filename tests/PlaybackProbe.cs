@@ -49,6 +49,16 @@ internal static class PlaybackProbe
         int exit = 1;
         field.ContentRendered += async (_, _) =>
         {
+            void SaveCapture(Play play, bool review)
+            {
+                if (store.Save(play,db,review,false,visibleResult:true) == null || store.Attach(play) != null)
+                    throw new Exception("could not save capture and play");
+                var shot = store.Captures(play.Profile,play.Id).Single();
+                var bytes = store.Original(shot) ?? throw new Exception("no stored JPEG");
+                using var frame = OpenCvSharp.Cv2.ImDecode(bytes,OpenCvSharp.ImreadModes.Color);
+                if (frame.Width < 900 || frame.Height < 500 || shot.Kind != "result" || review && !shot.Protected)
+                    throw new Exception("bad capture evidence");
+            }
             var handle = new WindowInteropHelper(field).Handle;
             var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             int saves = 0, selected = 0, retries = 0;
@@ -65,17 +75,17 @@ internal static class PlaybackProbe
                 if (conflictingImage != null)
                 {
                     if (!p.Conflict || p.Trusted || retries != 5) throw new Exception("unexpected conflict result");
-                    store.Save(p, db, true, false);
+                    SaveCapture(p,true);
                     Interlocked.Increment(ref saves);
                     done.TrySetResult();
                     return;
                 }
                 if (open ? !p.OpenMatch || p.Trusted || p.Left?.Rate == null || p.Right?.Rate == null :
                     !p.Trusted || !p.Complete(db)) throw new InvalidOperationException("Unexpected result");
-                store.Save(p, db, open, false);
+                SaveCapture(p,open);
                 Console.WriteLine($"SAVE {p.Name} {p.Button} {p.Judge} {p.Rate} MC={p.Mc}");
                 if (Interlocked.Increment(ref saves) == 1 && expectedNick == null) done.TrySetResult();
-            }, () => handle, () => handle);
+            }, () => handle, () => handle,store.LeaveResult);
             animator.Start();
             var monitor = Task.Run(() => loop.Run(cts.Token));
             try
@@ -102,7 +112,9 @@ internal static class PlaybackProbe
                 var hudBounds = Desktop.Client(handle);
                 hudBounds.X = -15000;
                 hud.Place(hudBounds, pref, Desktop.GetDpiForWindow(handle), default);
-                if (!hud.IsVisible) throw new Exception("overlay missing");
+                if (hud.IsVisible == open) throw new Exception("unexpected overlay visibility");
+                hud.Place(hudBounds,pref with { ShowOverlay=false },Desktop.GetDpiForWindow(handle),default);
+                if (hud.IsVisible) throw new Exception("overlay disabled");
                 await Task.Delay(500);
                 field.Width = 1152; field.Height = 648;
                 await Task.Delay(1800);
@@ -116,7 +128,7 @@ internal static class PlaybackProbe
                 var all = store.Recent(0, open);
                 if (saves != 2 || all.Count != 2 || (!open && all[0].Play.Prior != all[1].Play.Rate) || store.Counts(0).Pending != 0)
                     throw new Exception("replay check");
-                Console.WriteLine("PASS WGC, OCR, HUD, resize, dedup, repeated play, SQLite");
+                Console.WriteLine("PASS WGC, OCR, HUD policy, JPEG, resize, dedup, repeated play, SQLite");
                 exit = 0;
             }
             catch (Exception ex) { Console.WriteLine(ex); }

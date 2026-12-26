@@ -45,7 +45,7 @@ internal static partial class Program
         two.Observe(other,null,1000);
         Check(!two.Observe(other,null,6500).Single().Ended, "loading alone is inconclusive");
         Check(two.Observe(board,next,8000).Count == 0, "require consecutive round readings");
-        Check(two.Observe(board,next,8500).Single() is { Ended: true, Judge: "HD" }, "advance without badge");
+        Check(two.Observe(board,next,8500).Count == 0 && two.Current?.Round == 2, "advance without duplicating unresolved play");
         Check(two.Flush()?.Judge == "MX", "judge isolated per round");
         var mismatch = Tracker.MergeRound(start,row);
         Check(mismatch.Rate == start.Rate && mismatch.Reason.Contains("불일치"),"do not overwrite rate with raw");
@@ -64,14 +64,17 @@ internal static partial class Program
         var hud = new ResultStatus();
         var queued = new LedgerRow(sample,States.Pending,"");
         hud.Saved(queued, 50);
-        hud.Refresh(queued with { Status = States.Posted },8800);
-        Check(hud.Visible(12000) && hud.Id == sample.Id, "extend visible server update");
-        hud.Observe(new Feed(1,"",Layout: other, Manual:true),13000);
-        Check(hud.Id == null && hud.Phase == "인식 실패", "do not show a stale score");
-        var open = sample with { OpenMatch = true, Side = 1, Raw = 995761 };
-        var cfg = new Preferences { GameNick = "test" };
-        Check(!open.CanAuto(cfg) && open.CanAuto(cfg with { AutoOpen = true }),"explicit open match opt-in");
-        Check(!start.CanAuto(cfg with { AutoOpen = true }),"round cannot auto-upload");
+        hud.Refresh(queued with { Status = States.Posted },7300);
+        Check(hud.Visible(7400) && hud.Current!.Status == States.Posted && !hud.Visible(8100),"update within fixed duration");
+        hud.Saved(queued,9000);
+        hud.Observe(new Feed(1,"",1920,1080,board));
+        Check(hud.Id == null,"do not show a stale score");
+        hud.Saved(queued with { Status=States.Review },9800);
+        Check(!hud.Visible(9900),"no unverified HUD");
+        var open = sample with { OpenMatch = true, Side = 1, Raw = 995761, Player = "test" };
+        var cfg = new Preferences { UserNo = 7, GameNick = "test" };
+        Check(!open.CanAuto(cfg) && (open with { IdentitySeen = true }).CanAuto(cfg),"verified open match only");
+        Check(!start.CanAuto(cfg),"round cannot auto-upload");
     }
 
     static int Online(string game, string panel, string file)

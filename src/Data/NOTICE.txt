@@ -4,6 +4,7 @@ https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx
 en.txt and korean.txt are plain-line extractions of the character_dict from their inference.yml files.
 The ONNX weights are unmodified. See PaddleOCR-LICENSE.txt.
 Song and chart data: https://v-archive.net/db/v2/songs.json
+DLC names: https://v-archive.net/db/dlcs.json
 VTrack is a fan-made companion, independent of V-ARCHIVE, NEOWIZ and Rocky Studio.
 
 Additional binary dependencies

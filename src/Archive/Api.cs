@@ -5,13 +5,13 @@ using VTrack.Storage;
 
 namespace VTrack.Archive;
 
-internal sealed class ApiFailure(string message, bool transient = false, bool auth = false, int delay = 0) : Exception(message)
+internal sealed class ApiFailure(string message, bool transient = false, bool auth = false, int delay = 0, int status = 0) : Exception(message)
 {
     internal bool Retry => transient;
     internal bool Auth => auth;
     internal int Delay => delay;
+    internal int Status => status;
 }
-internal record Account(int UserNo, string Nickname, bool Success);
 internal record Response(bool Success, bool? Update);
 internal record ScoreRequest(string Name, int Button, string Pattern, string Judge, decimal Score, int MaxCombo, string? Composer)
 {
@@ -36,7 +36,7 @@ internal sealed class Api : IDisposable
             Timeout = TimeSpan.FromSeconds(14),
             MaxResponseContentBufferSize = 12 * 1024 * 1024
         };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("VTrack/0.3.0");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("VTrack/0.4.0");
         http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     }
     public async Task<byte[]> Jacket(int title, CancellationToken ct)
@@ -84,7 +84,7 @@ internal sealed class Api : IDisposable
                     _ => status switch { 401 or 403 => "인증키를 다시 연결해 주세요.", 429 => "서버 요청 제한", _ => $"V-ARCHIVE 응답 오류 ({status})" }
                 };
                 throw new ApiFailure(desc, status is 408 or 429 or >= 500, status is 401 or 403,
-                    (int)Math.Clamp(response.Headers.RetryAfter?.Delta?.TotalSeconds ?? 0, 0, 86400));
+                    (int)Math.Clamp(Math.Ceiling(response.Headers.RetryAfter?.Delta?.TotalSeconds ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow)?.TotalSeconds ?? 0),0,86400),status);
             }
             return json;
         }
@@ -98,12 +98,12 @@ internal sealed class Api : IDisposable
             throw new InvalidDataException("곡 데이터 검증 실패");
         return (json, new Catalog(songs));
     }
-    public async Task<Account> Identify(string readToken, CancellationToken ct)
+    public async Task<Pack[]> Packs(CancellationToken ct)
     {
-        if (!Vault.Valid(readToken)) throw new ApiFailure("조회 토큰 형식을 확인하세요.");
-        var a = Format.Decode<Account>(await Send("api/v2/open-token/user", ct, "Bearer " + readToken));
-        if (!a.Success || a.UserNo <= 0 || string.IsNullOrWhiteSpace(a.Nickname)) throw new ApiFailure("조회 계정을 확인할 수 없습니다.");
-        return a;
+        var packs = Format.Decode<Pack[]>(await Send("db/dlcs.json",ct));
+        if (packs.Length < 10 || packs.Any(p => string.IsNullOrWhiteSpace(p.DlcCode) || string.IsNullOrWhiteSpace(p.DlcName)) ||
+            packs.DistinctBy(p => p.DlcCode).Count() != packs.Length) throw new InvalidDataException("DLC 목록을 확인할 수 없습니다.");
+        return packs;
     }
     public async Task<RemoteSet> Get(string nick, int button, CancellationToken ct, int? expected = null, int? title = null, long? since = null)
     {
@@ -120,8 +120,8 @@ internal sealed class Api : IDisposable
         foreach (var element in doc.RootElement.GetProperty("records").EnumerateArray())
             if (!element.TryGetProperty("title", out _) || !element.TryGetProperty("score", out _) || !element.TryGetProperty("maxCombo", out _))
                 throw new ApiFailure("불완전한 기록 응답입니다.");
-        if (set.Records.Any(r => r.Title < 0 || r.Score is < 0 or > 100 || !Format.Patterns.Contains(r.Pattern) || r.Judge is not (null or "NM")
-            || (title != null && r.Title != title)) || set.Records.DistinctBy(r => (r.Title, r.Pattern)).Count() != set.Count)
+        if (set.Records.Any(r => r.Title < 0 || r.Score is < 0 or > 100 || !Format.Patterns.Contains(r.Pattern) || r.Judge is not (null or "NM" or "HD" or "MX")
+            || (title != null && r.Title != title)) || set.Records.DistinctBy(r => (r.Title, r.Pattern, r.Judge ?? "NM")).Count() != set.Count)
             throw new ApiFailure("패턴 또는 판정별 기록을 구분할 수 없습니다.");
         return set;
     }

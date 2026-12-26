@@ -2,33 +2,28 @@
  Title="VTrack HUD" Style="{StaticResource Shell}" Width="380" Height="184" Topmost="True" ShowActivated="False" Focusable="False" ShowInTaskbar="False"
  WindowStyle="None" AllowsTransparency="True" ResizeMode="NoResize" IsHitTestVisible="False" Background="Transparent">
  <Viewbox Stretch="Uniform">
-  <Border CornerRadius="12" Width="380" Height="184" BorderThickness="1" BorderBrush="#425566" Background="#0C131E">
-   <Grid Margin="17,12">
-    <Grid.RowDefinitions><RowDefinition Height="24"/><RowDefinition Height="35"/><RowDefinition Height="41"/><RowDefinition Height="25"/><RowDefinition/></Grid.RowDefinitions>
+  <Border CornerRadius="9" Width="380" Height="184" BorderThickness="1" BorderBrush="#39393F" Background="#08080A" TextElement.Foreground="#FAFAFB">
+   <Grid Margin="18,14">
+    <Grid.RowDefinitions><RowDefinition Height="63"/><RowDefinition Height="53"/><RowDefinition/></Grid.RowDefinitions>
     <DockPanel>
-     <Path Data="M0,0 H5 L9,12 16,0 21,0 11,18 H6 Z" Fill="{StaticResource Mint}" VerticalAlignment="Center"/>
-     <TextBlock Name="Phase" FontWeight="Bold" Margin="8,0,0,0" FontSize="14"/>
-     <TextBlock Name="Chart" Foreground="#B2C6DC" HorizontalAlignment="Right" FontSize="13"/>
-    </DockPanel>
-    <DockPanel Grid.Row="1" Grid.RowSpan="2">
-     <Image Name="Cover" Width="62" Height="62" Margin="0,0,12,0" Style="{StaticResource Jacket}">
-      <Image.Clip><RectangleGeometry Rect="0,0,62,62" RadiusX="6" RadiusY="6"/></Image.Clip>
-     </Image>
-     <Grid>
-      <Grid.RowDefinitions><RowDefinition Height="35"/><RowDefinition/></Grid.RowDefinitions>
-      <TextBlock Name="Song" FontWeight="SemiBold" FontSize="20" TextTrimming="CharacterEllipsis"/>
-      <DockPanel Grid.Row="1">
-       <TextBlock Name="Rate" FontSize="25" FontWeight="Bold"/>
-       <TextBlock Name="Delta" Margin="8,4,0,0" FontSize="13" FontWeight="Bold"/>
-       <TextBlock Name="Combo" Foreground="#A7C6FF" FontWeight="SemiBold" FontSize="12" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
+     <Border Width="60" Height="60" Background="#1C1C22" Margin="0,0,14,0"><Image Name="Cover"/></Border>
+     <StackPanel VerticalAlignment="Center">
+      <DockPanel Margin="0,0,0,6">
+       <TextBlock Name="Remote" DockPanel.Dock="Right" FontWeight="SemiBold" Foreground="#ADB6FF" Margin="8,0,0,0"/>
+       <TextBlock Name="Song" FontWeight="Bold" FontSize="18"/>
       </DockPanel>
-     </Grid>
+      <TextBlock Name="Chart" Foreground="#C3C3CB" FontSize="13"/>
+     </StackPanel>
     </DockPanel>
-    <TextBlock Grid.Row="3" Name="Info" Foreground="#B4C4D4" FontSize="13" TextTrimming="CharacterEllipsis"/>
-    <Border Grid.Row="4" BorderThickness="0,1,0,0" BorderBrush="#2C3A4B" Padding="0,7,0,0">
+    <DockPanel Grid.Row="1">
+     <TextBlock Name="Rate" FontWeight="SemiBold" FontSize="27"/>
+     <TextBlock Name="Delta" Margin="10,5,0,0" Foreground="#ADB6FF"/>
+     <TextBlock Name="Combo" HorizontalAlignment="Right" FontSize="13"/>
+    </DockPanel>
+    <Border Grid.Row="2" BorderBrush="#39393F" BorderThickness="0,1,0,0" Padding="0,7,0,0">
      <DockPanel>
-      <TextBlock Text="V-ARCHIVE" FontWeight="Bold" Foreground="#9BAEC1" FontSize="12" Margin="0,0,12,0"/>
-      <TextBlock Name="Remote" FontSize="13" HorizontalAlignment="Right" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Name="Info" Foreground="#B8B8C1" FontSize="13"/>
+      <TextBlock Name="Player" HorizontalAlignment="Right" TextAlignment="Right" FontSize="13" Margin="12,0,0,0"/>
      </DockPanel>
     </Border>
    </Grid>

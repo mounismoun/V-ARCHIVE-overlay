@@ -15,12 +15,12 @@ internal sealed partial class Analyzer : IDisposable
         if (english.IsValueCreated) En.Dispose();
         if (korean.IsValueCreated) Ko.Dispose();
     }
-    public Analysis Read(Mat bgr, Catalog catalog, Preferences prefs, Layout? found = null)
+    public Analysis Read(Mat bgr, Catalog catalog, Preferences prefs, Layout? found = null, Func<int?,int>? verifiedLane = null, Predicate<int>? wanted = null)
     {
         Layout layout = found ?? LayoutFinder.Find(bgr, prefs.Gear);
         List<Region> boxes = [];
         if (layout.Kind is Screen.OpenDuel or Screen.OpenGroup) return ReadOpen(bgr, layout, catalog, prefs);
-        if (layout.Kind == Screen.MatchResult) return ReadSummary(bgr, layout, catalog, prefs);
+        if (layout.Kind == Screen.MatchResult) return ReadSummary(bgr, layout, catalog, prefs, wanted);
         if (layout.Kind is not (Screen.Freestyle or Screen.Round)) return new Analysis(layout, null, boxes, layout.Label);
         Mat Field(string label, int x, int y, int w, int h, bool side = false)
         {
@@ -50,12 +50,9 @@ internal sealed partial class Analyzer : IDisposable
             var j1 = En.Read(judge);
             var j2 = Ko.Read(judge);
             var j = JudgeOf(j1, j2);
-            // A blank badge is only a normal-judge suggestion on this specific verified ROUND layout.
-            // A match with no positively read badge can never auto-upload.
-            var gap = Cv2.Mean(judge);
-            bool clearGap = n.HasValue && LayoutFinder.White(bgr, layout.Field(85, 160, 59, 18)) > .42 &&
-                gap.Val0 < 16 && gap.Val1 < 16 && gap.Val2 < 16;
-            if (j == null && clearGap) j = "NM";
+            using var leadBox = Field("SCORE LEAD", 70, 188, 88, 31);
+            var (lead, leader) = ScoreLead(leadBox);
+            bool clearGap = j == null && n.HasValue && ClearBadgeGap(bgr, layout, judge);
             var song = Identify(FindSong(title, composer, catalog), cover, catalog);
             var (button, buttonOk) = Button(keys);
             var (pattern, patternOk) = Pattern(level);
@@ -63,7 +60,14 @@ internal sealed partial class Analyzer : IDisposable
             var right = new SideResult(Nickname(name2, prefs.GameNick), Rate(rate2).Value, Number(break2, 4));
             int side = SelectSide(prefs, left.Nick, right.Nick);
             var own = side == 1 ? left : side == 2 ? right : null;
-            bool end = own?.Breaks == 0 && RoundEnd.HasFinishMark(bgr, layout, boxes);
+            bool ambiguous = !string.IsNullOrEmpty(prefs.GameNick) && left.Nick.Trim().Normalize().Equals(prefs.GameNick.Trim().Normalize(), StringComparison.OrdinalIgnoreCase)
+                && right.Nick.Trim().Normalize().Equals(prefs.GameNick.Trim().Normalize(), StringComparison.OrdinalIgnoreCase);
+            int gear = prefs.Gear != 0 ? prefs.Gear : verifiedLane?.Invoke(n) ?? 0;
+            int laneReading = gear == 0 && own?.Breaks == 0 && side != 0
+                ? RateLane(bgr, layout, own.Rate, (side == 1 ? right : left).Rate) : 0;
+            // A visually prominent lane may belong to the opponent. Use the explicitly
+            // configured lane, or two prior RATE matches to the uniquely named side.
+            bool end = gear > 0 && own?.Breaks == 0 && RoundEnd.HasFinishMark(bgr, layout with { Gear = gear }, boxes);
             var reason = string.Join(" · ", new[]{
                 !end?"라운드 종료":null,side==0?"본인 열":null,own?.Breaks is not >0?"MC":null,
                 j==null||clearGap?"판정":null,!song.Certain||!buttonOk||!patternOk?"채보":null
@@ -79,10 +83,15 @@ internal sealed partial class Analyzer : IDisposable
                 Pattern = pattern,
                 Judge = j,
                 Round = n,
+                Lead = lead, Leader = leader, Player = prefs.GameNick,
+                AmbiguousSide = ambiguous, IdentitySeen = side > 0 && !ambiguous && left.Nick.Length > 0 && right.Nick.Length > 0,
+                CleanGap = clearGap && left.Rate != null && right.Rate != null && left.Nick.Length > 0 && right.Nick.Length > 0,
+                JudgeClash = j == null && JudgeOf(j1, default) != null && JudgeOf(j2, default) != null,
+                ChartSeen = (song.Certain || song.Jacket?.Agrees == true) && song.Song?.ChartAt(button, pattern) != null && song.Jacket?.Conflict != true,
                 Left = left,
                 Right = right,
                 Side = side,
-                Gear = layout.Gear,
+                Gear = gear != 0 ? gear : layout.Gear, LaneReading = laneReading,
                 Rate = own?.Rate,
                 Breaks = own?.Breaks,
                 Mc = own?.Breaks > 0 ? false : end ? true : null,
@@ -167,7 +176,7 @@ internal sealed partial class Analyzer : IDisposable
         bool left = key.Length > 0 && N(l) == key, right = key.Length > 0 && N(r) == key;
         if (left && right) return 0;
         int matched = left ? 1 : right ? 2 : 0;
-        if (prefs.Side is 1 or 2) return matched == 0 || matched == prefs.Side ? prefs.Side : 0;
+        if (prefs.Side is 1 or 2) return matched == prefs.Side ? matched : 0;
         return matched;
     }
     string Nickname(Mat name, string expected)
@@ -177,6 +186,7 @@ internal sealed partial class Analyzer : IDisposable
         if (a.Text == expected && a.Confidence >= .8) return a.Text;
         var b = En.Read(crop);
         if (b.Text == expected && b.Confidence >= .8) return b.Text;
+        if (Math.Max(a.Confidence, b.Confidence) < .72) return "";
         return a.Confidence >= b.Confidence ? a.Text : b.Text;
     }
     static Mat TrimInk(Mat src, int threshold, int pad, bool binary = false)

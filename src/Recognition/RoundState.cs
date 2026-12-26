@@ -1,0 +1,204 @@
+namespace VTrack.Recognition;
+
+// All changing values, including both columns, stay attached to one camera frame.
+// Only identity, chart and judgement can be voted across frames of the same attempt.
+internal sealed class RoundState(string match, int attempt, string mode)
+{
+    readonly List<(long Time, Play Panel)> recent = [];
+    readonly JacketRetry live = new(), result = new();
+    readonly string id = Guid.NewGuid().ToString("N");
+    int lane, laneVotes;
+    public int VerifiedLane => laneVotes >= 2 && sideVotes >= 2 && !sideConflict ? lane : 0;
+    public void ResetLane() { lane = laneVotes = 0; mc = false; }
+    int side, sideVotes, chartVotes, badgeVotes, normalVotes, tieVotes, rowVotes;
+    long firstNormal, lastNormal, lastTime = -1, rowAt = -1;
+    string? badge, rowKey, emitted, player;
+    bool sideConflict, judgeConflict, chartConflict, mc;
+    long finishAt;
+    int? finishRate;
+    bool OwnFinish(int? rate) => mc && finishRate == rate && rate != null && lastTime - finishAt <= 3800;
+    Play? chart;
+    public Play? Last { get; private set; }
+    public bool Paired { get; private set; }
+    public bool Final { get; private set; }
+    public int Retrying => Math.Max(live.Pending, result.Pending);
+    public bool Tied => tieVotes >= 2;
+    public int Attempt => attempt;
+    public void Interrupt()
+    {
+        normalVotes = rowVotes = 0;
+        if (sideVotes < 2) sideVotes = 0;
+    }
+    public void ResetIdentity()
+    {
+        ResetLane();
+        sideVotes = side = tieVotes = 0;
+        player = null;
+        sideConflict = mc = false;
+        recent.Clear();
+        if (Last != null) Last = Last with { IdentitySeen = false, Side = 0, Player = "", Rate = null, Mc = null, Breaks = null };
+    }
+
+    public void Observe(Play input, long ms)
+    {
+        if (ms <= lastTime || Final) return;
+        lastTime = ms;
+        var p = live.Observe(input);
+        if (p.AmbiguousSide) sideConflict = true;
+        if (p is { Side: 1 or 2, IdentitySeen: true } && !string.IsNullOrWhiteSpace(p.Player))
+        {
+            if (side != 0 && (side != p.Side || !StringComparer.OrdinalIgnoreCase.Equals(player, p.Player))) sideConflict = true;
+            side = p.Side;
+            player = p.Player;
+            sideVotes++;
+            if (p.LaneReading is 1 or 2 or 3)
+            {
+                if (lane != p.LaneReading) { laneVotes = 0; lane = p.LaneReading; }
+                laneVotes++;
+            }
+        }
+        if (p.ChartSeen && !p.Conflict && p.Title != null && p.Button != null && p.Pattern != null)
+        {
+            if (chart != null && (p.Title != chart.Title || p.Button != chart.Button || p.Pattern != chart.Pattern))
+                chartConflict = true;
+            chart = p with { Picture = null };
+            chartVotes++;
+        }
+        if (p.JudgeClash) judgeConflict = true;
+        if (p.Judge is "HD" or "MX")
+        {
+            if (badge != null && p.Judge != badge) judgeConflict = true;
+            badge = p.Judge;
+            badgeVotes++;
+        }
+        if (p.CleanGap && badge == null && p.Judge == null)
+        {
+            if (normalVotes == 0 || ms - lastNormal > 900) { firstNormal = ms; normalVotes = 0; }
+            normalVotes++;
+            lastNormal = ms;
+        }
+        else normalVotes = 0;
+        if (normalVotes >= 5 && ms - firstNormal >= 1000) normalSeen = true;
+        if (p.Mc == true && p.Ended && side != 0 && p.Side == side && p.Breaks == 0 && p.Gear != 0 && p.IdentitySeen)
+        {
+            mc = true; finishAt = ms;
+            finishRate = side == 1 ? p.Left?.Rate : p.Right?.Rate;
+        }
+        if (mc && ms - finishAt > 3800) mc = false;
+        var effective = sideVotes >= 2 && !sideConflict ? side : p.Side;
+        var own = effective == 1 ? p.Left : effective == 2 ? p.Right : null;
+        var judge = judgeConflict ? null : badgeVotes >= 2 ? badge : normalSeen && badge == null ? "NM" : null;
+        p = p with
+        {
+            Id = id, MatchId = match, Attempt = attempt, MatchMode = mode, Side = effective,
+            Title = p.Conflict ? p.Title : chart?.Title ?? p.Title ?? Last?.Title,
+            Name = p.Conflict ? p.Name : chart?.Name ?? (p.Title != null ? p.Name : Last?.Name ?? p.Name),
+            Button = chart?.Button ?? p.Button ?? Last?.Button, Pattern = chart?.Pattern ?? p.Pattern ?? Last?.Pattern,
+            Player = player ?? p.Player, IdentitySeen = sideVotes >= 2 && !sideConflict,
+            ChartSeen = chartVotes >= 2 && !chartConflict && !p.Conflict,
+            Judge = judge, Rate = own?.Rate, Breaks = own?.Breaks,
+            Mc = own?.Breaks > 0 ? false : own?.Breaks == 0 && OwnFinish(own.Rate) ? true : null,
+            Ended = false, Trusted = false
+        };
+        if (p.Left is { Rate: not null, Breaks: not null } && p.Right is { Rate: not null, Breaks: not null })
+        {
+            if (p is { Lead: 0, Leader: 0 } && p.Left.Rate == p.Right.Rate && p.Left.Rate > 0)
+            {
+                bool repeats = recent.Count > 0 && recent[^1].Panel.Left?.Rate == p.Left.Rate &&
+                    recent[^1].Panel.Left?.Breaks == p.Left.Breaks && recent[^1].Panel.Right?.Breaks == p.Right.Breaks;
+                tieVotes = repeats ? tieVotes + 1 : 1;
+            }
+            else tieVotes = 0;
+            recent.Add((ms, p));
+            // Bound memory even on a 4K display. A score rarely persists for more than a few seconds.
+            while (recent.Count > 12 || ms - recent[0].Time > 3800) recent.RemoveAt(0);
+        }
+        // A missed digit never patches only part of a column into the last complete observation.
+        if (Last == null || own?.Rate != null && own.Breaks != null || Last.Rate == null)
+            Last = p;
+        else Last = Last with { Judge = judge, IdentitySeen = p.IdentitySeen, ChartSeen = p.ChartSeen,
+            Jacket = p.Conflict ? p.Jacket : Last.Jacket, Reason = p.Conflict ? p.SongCheck : Last.Reason };
+    }
+    bool normalSeen;
+    public Play? Pending(string reason)
+    {
+        if (Last == null || Final || emitted != null) return null;
+        emitted = "pending";
+        return Last with { Trusted = false, Ended = false, Provisional = true,
+            Reason = Last.Conflict ? Last.SongCheck : reason };
+    }
+
+    public static bool Aligned(Play p, Play row)
+    {
+        if (row.Left?.Raw is not (>= 0 and <= 1000000) || row.Right?.Raw is not (>= 0 and <= 1000000)) return false;
+        int l = row.Left.Raw.Value, r = row.Right.Raw.Value;
+        return p.Left?.Rate == l / 100 && p.Right?.Rate == r / 100 &&
+            p.Lead == Math.Abs(l - r) && p.Leader == (l > r ? 1 : l < r ? 2 : 0);
+    }
+
+    public Play? Pair(Play input, long ms, bool late)
+    {
+        if (Last == null || Final || ms <= rowAt || input.Profile != Last.Profile || input.Round != Last.Round ||
+            input.Left?.Raw is not (>= 0 and <= 1000000) || input.Right?.Raw is not (>= 0 and <= 1000000) ||
+            !input.Ended || input.Title == null) return null;
+        rowAt = ms;
+        var row = result.Observe(input);
+        string key = $"{row.Title}/{row.Button}/{row.Pattern}/{row.Left!.Raw}/{row.Right!.Raw}/{row.Conflict}/{row.ChartSeen}";
+        if (key != rowKey) { rowVotes = 0; rowKey = key; }
+        if (++rowVotes < 2 || result.Pending > 0 || emitted == key) return null;
+        var aligned = recent.LastOrDefault(x => Aligned(x.Panel, row));
+        var panel = aligned.Panel;
+        // A long screen loss or repeated, different readings at the end invalidate an old match.
+        // Never combine the rate from that earlier image with a later break count.
+        if (panel != null && (lastTime - aligned.Time > 3800 ||
+            recent.Count(x => x.Time > aligned.Time && x.Panel.Lead != null) >= 2)) panel = null;
+        var p = panel ?? Last;
+        bool sameChart = row.Title == p.Title && row.Button != null && row.Button == p.Button &&
+            row.Pattern != null && row.Pattern == p.Pattern && row.ChartSeen;
+        var merged = Tracker.MergeRound(p, row) with
+        {
+            Id = id, Profile = p.Profile, MatchId = match, Attempt = attempt, MatchMode = mode, At = p.At,
+            Picture = p.Picture, Summary = row.Summary, Late = late, Judge = Last.Judge,
+            Player = Last.Player, IdentitySeen = Last.IdentitySeen && p.Side == Last.Side,
+            ChartSeen = sameChart && Last.ChartSeen, ResultsMatched = panel != null,
+            Mc = p.Breaks > 0 ? false : p.Breaks == 0 && OwnFinish(p.Rate) ? true : null,
+            Jacket = Last.Conflict ? Last.Jacket : row.Conflict ? row.Jacket : p.Jacket,
+            Evidence = "점수판과 결과표 대조"
+        };
+        Paired = true;
+        emitted = key;
+        return Decide(merged, sameChart, panel != null);
+    }
+
+    public Play? Tie()
+    {
+        if (Last == null || Final || !Tied || recent.Count == 0) return null;
+        Paired = true;
+        emitted = "tie";
+        var p = recent[^1].Panel;
+        return Decide(p with { Ended = true, ResultsMatched = true, Evidence = "동점·재경기 안내와 점수판 초기화" }, true, true);
+    }
+
+    Play Decide(Play p, bool sameChart, bool aligned)
+    {
+        var issues = new List<string>();
+        if (mode is not ("ladder" or "vs")) issues.Add("참가 모드 미확인");
+        if (sideConflict || !p.IdentitySeen || p.Side == 0) issues.Add("본인 닉네임 또는 참가 위치 미확인");
+        if (p.Conflict) issues.Add(p.SongCheck);
+        else if (!sameChart || !p.ChartSeen || chartConflict) issues.Add("곡·채보 대조 필요");
+        if (judgeConflict || p.Judge == null) issues.Add("판정 미확인");
+        if (!aligned) issues.Add("양쪽 RATE·점수 차이 불일치");
+        if (p.Breaks == null || p.Mc == null || p.Breaks > 0 && OwnFinish(p.Rate) || p.Rate == 10000 && p.Mc != true)
+            issues.Add("본인 BREAK·콤보 미확인");
+        Final = issues.Count == 0;
+        if (Final)
+        {
+            // The output retains its evidence until the save transaction. The match
+            // only needs the small metadata once a row has been confirmed.
+            recent.Clear();
+            Last = p with { Picture = null, Summary = null };
+            live.Reset(); result.Reset();
+        }
+        return p with { Ended = true, Trusted = Final, Reason = string.Join(" · ", issues) };
+    }
+}

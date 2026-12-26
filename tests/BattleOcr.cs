@@ -1,0 +1,113 @@
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using OpenCvSharp;
+using VTrack.Recognition;
+using Rect = System.Windows.Rect;
+using Tracker = VTrack.Recognition.Tracker;
+
+namespace VTrack.Tests;
+internal static partial class Program
+{
+    // Test geometry and real OCR with artificial text, not recordings of players.
+    static Mat BoardSample(int width, int position, string judge, bool summary,int round = 1)
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.PushTransform(new ScaleTransform(width/1920d,width/1920d));
+            void Box(Brush b,double x,double y,double w,double h) => dc.DrawRectangle(b,null,new Rect(x,y,w,h));
+            void Line(string text,double x,double y,double w,double h,Brush? brush=null) =>
+                Label(dc,text,x,y,w,h,brush ?? Brushes.White);
+            var red = new SolidColorBrush(Color.FromRgb(221,34,65));
+            Box(Brushes.Black,0,0,1920,1080);
+            if (summary)
+            {
+                dc.PushTransform(new TranslateTransform(800,200));
+                for(int i = 1; i<=round; i++)
+                {
+                    dc.PushTransform(new TranslateTransform(0,300*(i-1)));
+                    Box(red,0,0,320,28);
+                    Line($"ROUND {i}",112,6,96,16);
+                    Box(Brushes.White,0,28,320,28);
+                    Line("DIE IN",131,34,58,15,Brushes.Black);
+                    Line("6B",103,175,22,15);
+                    Line("SC",166,175,24,15);
+                    Line("932615",-134,120,168,33);
+                    Line("916564",285,120,168,33);
+                    dc.Pop();
+                }
+            }
+            else
+            {
+                dc.PushTransform(new TranslateTransform(position switch { 1=>100,2=>732,_=>1364 },130));
+                dc.PushTransform(new ScaleTransform(2,2));
+                Box(new SolidColorBrush(Color.FromRgb(10,20,37)),0,0,228,407);
+                Box(red,3,3,222,31);
+                Line($"ROUND {round}",67,10,94,16);
+                Line("DIE IN",54,39,34,10);
+                Line("TAK, Sobrem",54,55,64,9);
+                Line("6B",8,89,17,10);
+                Line("SC",182,89,16,10,Brushes.DeepPink);
+                dc.DrawEllipse(Brushes.White,null,new System.Windows.Point(114,201),51,51);
+                Line("SCORE LEAD",87,174,54,8,Brushes.Gray);
+                Line("16051",80,192,68,23,Brushes.DeepSkyBlue);
+                Box(new LinearGradientBrush(Color.FromRgb(16,29,44),Color.FromRgb(9,18,35),90),36,281,157,24);
+                if (judge is "MX" or "HD")
+                {
+                    Box(judge=="HD" ? red : Brushes.Purple,65,288,98,14);
+                    Line((judge=="HD" ? "HARD" : "MAX")+" JUDGEMENT",71,291,86,8);
+                }
+                else if (judge=="masked") Box(Brushes.Black,64,287,100,16);
+                Line("PLAYER",24,312,55,11);
+                Line("RIVAL",146,312,42,11);
+                Box(Brushes.Gold,92,344,44,12);
+                Box(red,92,378,44,12);
+                Line("93.26%",25,344,53,12,Brushes.Gold);
+                Line("91.65%",153,344,53,12,Brushes.Gold);
+                Line("1",48,378,8,12,Brushes.Red);
+                Line("3",169,378,8,12,Brushes.Red);
+                dc.Pop();
+            }
+            dc.Pop(); dc.Pop();
+        }
+        var canvas = new RenderTargetBitmap(width,width*9/16,96,96,PixelFormats.Pbgra32);
+        canvas.Render(visual);
+        using var pixels = new Mat(canvas.PixelHeight,width,MatType.CV_8UC4);
+        canvas.CopyPixels(Int32Rect.Empty,pixels.Data,checked((int)pixels.Total()*4),width*4);
+        return pixels.CvtColor(ColorConversionCodes.BGRA2BGR);
+    }
+
+    static int BattleOcr()
+    {
+        using var engine = new Analyzer();
+        var cfg = new Preferences { UserNo=7,GameNick="PLAYER" };
+        var db = Catalog.Load();
+        int passed=0, total=0;
+        foreach(int width in new[] {1280,1920,2560})
+        {
+            using var final = BoardSample(width,2,"",true);
+            var summary = engine.Read(final,db,cfg);
+            var row = summary.Result;
+            Console.WriteLine($"summary {width}: {summary.Detail} {row?.ChartLabel} chart={row?.ChartSeen}");
+            foreach(var (pos,judge) in new[] { (1,"HD"),(2,"MX"),(3,"NM"),(2,"masked") })
+            {
+                total++;
+                using var img = BoardSample(width,pos,judge,false);
+                var match = engine.Read(img,db,cfg);
+                var p = match.Result;
+                var tracker = new Tracker();
+                tracker.Context("ladder",0); tracker.Context("ladder",500);
+                // Replay the OCR output to exercise the vote thresholds independently of frame timing.
+                for(int i=0;i<5;i++) tracker.Observe(match.Layout,p,1000+i*260);
+                tracker.ObserveSummary(summary.Layout,summary.Rounds ?? [],2400);
+                var saved = tracker.ObserveSummary(summary.Layout,summary.Rounds ?? [],2700).SingleOrDefault();
+                if (saved is { Rate:9326,Breaks:1,Mc:false,Side:1,ResultsMatched:true } &&
+                    (judge=="masked" ? !saved.Trusted && saved.Judge==null : saved.CanAuto(cfg) && saved.Judge==judge)) passed++;
+                else Console.WriteLine($"Mismatch {width} {judge} {match.Detail} brk={p?.Left?.Breaks}/{p?.Right?.Breaks} lead={p?.Lead}/{p?.Leader} gap={p?.CleanGap} chart={p?.ChartSeen} side={p?.Side} {saved?.Reason}");
+            }
+        }
+        Console.WriteLine($"OCR panel and cumulative scores {passed}/{total}");
+        return passed==total ? 0 : 1;
+    }
+}

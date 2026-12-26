@@ -12,7 +12,17 @@ internal sealed partial class Analyzer
         return m.Success ? int.Parse(m.Groups[1].Value) : null;
     }
 
-    Analysis ReadSummary(Mat img, Layout layout, Catalog catalog, Preferences prefs)
+    string? SummaryPattern(Mat field)
+    {
+        var first = Pattern(field).Value;
+        if (first != null) return first;
+        // On a small jacket the pattern can occupy less than half of the strip.
+        using var trimmed = TrimInk(field,122,Math.Max(2,field.Height/6));
+        if (trimmed.Width < field.Width) return Pattern(trimmed).Value;
+        return null;
+    }
+
+    Analysis ReadSummary(Mat img, Layout layout, Catalog catalog, Preferences prefs, Predicate<int>? wanted)
     {
         var boxes = new List<Region>();
         var rows = new List<Play>();
@@ -30,7 +40,7 @@ internal sealed partial class Analyzer
             if (bar.X < Px(170) || bar.X + Px(490) > img.Width) continue;
             using var header = Crop("ROUND", 27, 0, 266, 28);
             int? n = RoundNumber(Ko.Read(header).Text) ?? RoundNumber(En.Read(header).Text);
-            if (n == null || rows.Any(r => r.Round == n)) continue;
+            if (n == null || wanted?.Invoke(n.Value) == false || rows.Any(r => r.Round == n)) continue;
             using var songBox = Crop("SONG", 0, 29, 320, 26);
             using var key = Crop("KEY", 100, 172, 32, 22);
             using var diff = Crop("PATTERN", 140, 172, 78, 22);
@@ -51,21 +61,20 @@ internal sealed partial class Analyzer
             }
             var song = identified.Song;
             var button = Button(key).Value;
-            var pattern = Pattern(diff).Value;
+            var pattern = SummaryPattern(diff);
             var leftRaw = Number(first, 7);
             var rightRaw = Number(second, 7);
             if (song == null || leftRaw is not (>= 0 and <= 1000000) || rightRaw is not (>= 0 and <= 1000000)) continue;
             // A RESULT row proves the round completed. Only the in-game panel supplies RATE and BREAK.
             var left = new SideResult("", null, null, Raw: leftRaw);
             var right = new SideResult("", null, null, Raw: rightRaw);
-            int side = prefs.Side;
-            var own = side == 1 ? left : side == 2 ? right : null;
+
             rows.Add(new Play
             {
-                Profile = prefs.Profile, Round = n, Side = side, Title = song.Title, Name = song.Name,
-                Button = button, Pattern = pattern, Left = left, Right = right, Rate = own?.Rate,
+                Profile = prefs.Profile, Round = n, Title = song.Title, Name = song.Name,
+                Button = button, Pattern = pattern, Left = left, Right = right,
                 Jacket = identified.Jacket,
-                Raw = own?.Raw, Ended = true, Reason = identified.Issue ?? "대전 결과 · 본인 열, 정확도, 판정, MC 확인"
+                ChartSeen = identified.Certain || identified.Jacket?.Agrees == true, Ended = true, Reason = identified.Issue ?? "대전 결과 · 본인 열, 정확도, 판정, MC 확인"
             });
         }
         return new(layout, rows.LastOrDefault(), boxes, string.Join(" / ", rows.Select(r => $"R{r.Round} {r.Name} {r.Left?.Raw} · {r.Right?.Raw}")), rows);

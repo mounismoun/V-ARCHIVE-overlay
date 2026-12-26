@@ -19,8 +19,13 @@ try {
     }
     dotnet build tests/VTrack.Tests.csproj -c Release -p:SelfContained=true --no-restore
     if ($LASTEXITCODE) {throw 'Build failed'}
-    & './tests/bin/Release/net10.0-windows10.0.19041.0/win-x64/VTrack.Tests.exe'
+    $tests = './tests/bin/Release/net10.0-windows10.0.19041.0/win-x64/VTrack.Tests.exe'
+    & $tests
     if ($LASTEXITCODE) {throw 'Test failure'}
+    & $tests --cues
+    if ($LASTEXITCODE) {throw 'Lobby OCR test failure'}
+    & $tests --battle-ocr
+    if ($LASTEXITCODE) {throw 'Round/summary OCR test failure'}
     $version=([xml](Get-Content -Raw -LiteralPath 'src/VTrack.csproj')).Project.PropertyGroup.Version
     $base="VTrack-$version-win-x64"
     $folder=Join-Path $root "dist/$base"
@@ -38,11 +43,11 @@ try {
             }
         }
     }
-    Copy-Item -LiteralPath 'QUICKSTART.txt' -Destination $folder
+    Copy-Item -LiteralPath 'QUICKSTART.txt','INGAME-TEST.txt' -Destination $folder
     if (!$SkipZip) {
         # Refuse to include any local credentials, screenshots or play history left in the output folder.
-        $files = 'VTrack.exe','createdump.exe','VTrack.deps.json','VTrack.runtimeconfig.json','QUICKSTART.txt',
-            'Data/en.onnx','Data/korean.onnx','Data/en.txt','Data/korean.txt','Data/songs.json','Data/NOTICE.txt','Data/PaddleOCR-LICENSE.txt'
+        $files = 'VTrack.exe','createdump.exe','VTrack.deps.json','VTrack.runtimeconfig.json','QUICKSTART.txt','INGAME-TEST.txt',
+            'Data/en.onnx','Data/korean.onnx','Data/en.txt','Data/korean.txt','Data/songs.json','Data/dlcs.json','Data/NOTICE.txt','Data/PaddleOCR-LICENSE.txt'
         $private = Get-ChildItem -LiteralPath $folder -File -Force -Recurse | Where-Object {
             $rel = [IO.Path]::GetRelativePath($folder,$_.FullName).Replace('\','/')
             $rel -notin $files -and $rel -notmatch '^(?:[a-zA-Z-]+/)?[^/]+\.dll$' -and $rel -notmatch '^Licenses/microsoft\.[^/]+-(?:license|third-?party-?notices)(?:\.txt)?$'

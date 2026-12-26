@@ -48,7 +48,7 @@ internal sealed class JacketCache(string folder)
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    public async Task<JacketProgress> Load(Catalog db, Api? download, IProgress<JacketProgress>? progress, CancellationToken ct)
+    public async Task<JacketProgress> Load(Catalog db, Api? download, IProgress<JacketProgress>? progress, CancellationToken ct, Func<bool>? pause = null)
     {
         var next = new Dictionary<int, Tile>();
         int total = db.Songs.Length, fetched = 0, failed = 0, consecutive = 0;
@@ -67,6 +67,7 @@ internal sealed class JacketCache(string folder)
         foreach (var song in db.Songs.OrderBy(s => s.Title))
         {
             if (next.ContainsKey(song.Title)) continue;
+            if (pause?.Invoke() == true) { stopped = true; break; }
             ct.ThrowIfCancellationRequested();
             try
             {

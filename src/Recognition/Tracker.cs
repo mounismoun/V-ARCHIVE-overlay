@@ -1,6 +1,6 @@
 namespace VTrack.Recognition;
 
-// A captured screen is a sample, not necessarily a finished play.
+// A RESULT can reveal R1/R2 several frames before the R3 scores. Track each row independently.
 internal sealed class Tracker
 {
     Layout lastLayout;
@@ -9,56 +9,101 @@ internal sealed class Tracker
     int votes, missing;
     bool committed;
     long first, lastValid, firstMissing;
-    int? lastRound;
-    long lastBattle;
-    string match = "";
-    readonly Dictionary<int, Play> rounds = [];
-    string summaryKey = "";
-    int summaryVotes;
-    (int? Round, int? Title)? advance;
-    long advanceAt;
     readonly JacketRetry retry = new();
-    readonly Dictionary<int, JacketRetry> summaryRetries = [];
+    readonly Dictionary<int, RoundState> rounds = [];
+    string match = Guid.NewGuid().ToString("N"), mode = "";
+    int number;
+    (Play Sample, long At)? advance;
+    bool spectator, rematchNotice, interrupted;
+    string lastHint = "";
+    int hintVotes;
+    long lastHintAt = -1;
     public int Retrying { get; private set; }
-    public Play? Current => draft;
+    public Play? Current => draft ?? Active?.Last;
+    RoundState? Active => rounds.GetValueOrDefault(number);
     public bool MissingRoundData { get; private set; }
-    public bool Settled => committed;
+    public bool Settled => lastLayout.Kind == Screen.MatchResult ? rounds.Count > 0 && rounds.Values.All(r => r.Final) : committed;
     public Screen LastScreen => lastLayout.Kind;
     public int Samples => votes;
+    public bool InMatch => rounds.Count > 0;
+    public bool Spectator => spectator;
+    public int VerifiedLane(int? round) => round == number && !rematchNotice ? Active?.VerifiedLane ?? 0 : 0;
+    public void ResetLane() => Active?.ResetLane();
+    public bool CouldRematch => Active?.Tied == true;
+    public bool WantRow(int round) => rounds.TryGetValue(round, out var r) && !r.Final;
+    public bool NeedSummary => InMatch && rounds.Values.Any(r => !r.Final);
 
     public void ResetVotes()
     {
-        votes = 0; signature = ""; missing = 0; advance = null; summaryVotes = 0;
+        votes = missing = hintVotes = 0;
+        signature = ""; advance = null;
+        foreach (var state in rounds.Values) state.Interrupt();
+    }
+
+    public void ResetIdentity()
+    {
+        ResetVotes();
+        foreach (var state in rounds.Values.Where(x => !x.Paired)) state.ResetIdentity();
+        if (draft?.OpenMatch == true && !committed) draft = null;
     }
     public Play? Flush()
     {
         var pending = draft;
         draft = null;
-        if (committed || pending is not { HasReading: true }) return null;
-        return pending with { Trusted = false, Reason = pending.Conflict ? pending.SongCheck : pending.Battle ? pending.Reason : "표본 부족 · 최종 기록 확인" };
+        if (!committed && pending is { HasReading: true })
+            return pending with { Trusted = false, Reason = pending.Conflict ? pending.SongCheck : pending.Battle ? pending.Reason : "표본 부족 · 최종 기록 확인" };
+        return Active?.Pending("종료 결과 미확인");
     }
+
+    void ClearMatch()
+    {
+        match = Guid.NewGuid().ToString("N");
+        number = 0; rounds.Clear(); advance = null;
+        spectator = rematchNotice = interrupted = false;
+        mode = "";
+    }
+
+    public List<Play> Context(string hint, long ms)
+    {
+        var events = new List<Play>();
+        if (ms <= lastHintAt) return events;
+        if (hint != lastHint || ms - lastHintAt > 2100) hintVotes = 0;
+        lastHint = hint; lastHintAt = ms;
+        if (hint == "" || ++hintVotes < 2) return events;
+        if (hint == "lobby" && spectator) return events;
+        if (hint == "rematch") { rematchNotice = Active?.Tied == true; return events; }
+        if (hint is not ("vs" or "spectator" or "ladder" or "menu" or "lobby")) return events;
+        if (Active?.Pending("경기 복귀 · 종료 결과 미확인") is { } p) events.Add(p);
+        ClearMatch();
+        spectator = hint == "spectator";
+        mode = hint is "vs" or "ladder" ? hint : "";
+        return events;
+    }
+
     public List<Play> Observe(Layout layout, Play? sample, long ms, bool manual = false)
     {
         var events = new List<Play>();
         MissingRoundData = false;
         Retrying = 0;
         if (layout.Kind != Screen.Round || sample is not { HasReading: true }) advance = null;
-        void Close()
+        void CloseResult()
         {
-            if (Flush() is { } p) events.Add(p);
-            retry.Reset(); summaryRetries.Clear();
-            ResetVotes(); committed = false;
+            if (draft != null && Flush() is { } p) events.Add(p);
+            retry.Reset(); votes = 0; signature = ""; committed = false;
         }
         if (layout.Kind is Screen.Other or Screen.Select)
         {
             if (missing++ == 0) firstMissing = ms;
-            bool waitingForEnd = draft is { Round: not null, Ended: false };
-            if (missing >= 2 && (layout.Kind == Screen.Select || ms - firstMissing > (waitingForEnd ? 5000 : 1150)))
+            if (missing >= 2 && (layout.Kind == Screen.Select || ms - firstMissing > 1150))
             {
-                Close();
-                if (layout.Kind == Screen.Select) { lastRound = null; match = ""; rounds.Clear(); }
+                CloseResult();
                 lastLayout = layout;
-                summaryKey = ""; summaryVotes = 0;
+                interrupted = true;
+                if (layout.Kind == Screen.Select || ms - firstMissing > 5000)
+                {
+                    if (Active?.Pending("화면 전환 · 종료 결과 대기") is { } pending) events.Add(pending);
+                    if (layout.Kind == Screen.Select) ClearMatch();
+                }
             }
             return events;
         }
@@ -66,81 +111,80 @@ internal sealed class Tracker
         if (layout.Kind == Screen.MatchResult) return events;
         if (sample is not { HasReading: true })
         {
-            if (layout.Kind == lastLayout.Kind && !committed) ResetVotes();
+            if (layout.Kind == lastLayout.Kind && !committed) { votes = 0; signature = ""; }
             return events;
         }
-        if (layout.Kind == Screen.Round && sample.Round == 1 &&
-            lastLayout.Kind == Screen.MatchResult && lastRound != null) NewMatch();
-        // Keep the last valid panel through loading. A single bad ROUND digit must
-        // not close the previous play or carry its judgement into the next one.
-        if (layout.Kind == Screen.Round && lastRound is int prior && sample.Round == prior + 1 &&
-            ms - lastBattle <= 180000 && rounds.TryGetValue(prior, out var prev) && !prev.Ended && !manual)
-        {
-            if (advance != (sample.Round, sample.Title) || ms - advanceAt > 2000)
-            {
-                advance = (sample.Round, sample.Title); advanceAt = ms;
-                return events;
-            }
-            if (prev.Title.HasValue && sample.Title.HasValue && sample.Title != prev.Title && sample.Button.HasValue)
-            {
-                var finished = prev with { Ended = true, Reason = "다음 라운드 확인 · 마지막 RATE와 MC 확인" };
-                rounds[prior] = finished;
-                if (draft == null || committed) events.Add(finished);
-                else draft = finished;
-            }
-        }
-        advance = null;
-        if (lastLayout.Kind != layout.Kind) Close();
-        if (lastLayout != layout) ResetVotes();
+        if (lastLayout.Kind != layout.Kind) CloseResult();
+        if (lastLayout != layout) { votes = 0; signature = ""; }
         lastLayout = layout;
-        if (sample.Round.HasValue && lastRound != sample.Round)
-            Close();
+        if (layout.Kind == Screen.Round)
+        {
+            if (spectator || sample.Round is not (>= 1 and <= 9)) return events;
+            var n = sample.Round.Value;
+            var old = Active;
+            if (old != null && old.Last?.Profile != sample.Profile) { ClearMatch(); old = null; }
+            bool sameRoundReset = rematchNotice && n == number && old?.Tied == true &&
+                sample.Title != null && sample.Title == old.Last?.Title && sample.Button == old.Last?.Button &&
+                sample.Pattern == old.Last?.Pattern && sample.Left is { Breaks: 0, Rate: 0 } && sample.Right is { Breaks: 0, Rate: 0 };
+            bool freshOpening = n == 1 && old?.Paired == true && !rematchNotice && interrupted &&
+                sample.Left is { Rate: 0, Breaks: 0 } && sample.Right is { Rate: 0, Breaks: 0 };
+            if (old != null && (n != number || sameRoundReset || freshOpening))
+            {
+                if (n < number && !interrupted) return events;
+                if (advance is not { } candidate || sample.Round != candidate.Sample.Round ||
+                    sample.Title != candidate.Sample.Title || ms - candidate.At > 2200)
+                {
+                    advance = (sample, ms);
+                    return events;
+                }
+                if (candidate.At >= ms) return events;
+                int attempt = 1;
+                if (sameRoundReset)
+                {
+                    if (old.Tie() is { } tie) events.Add(tie);
+                    attempt = old.Attempt + 1;
+                }
+                else
+                {
+                    if (old.Pending("다음 라운드 시작 · 이전 결과표 대기") is { } pending) events.Add(pending);
+                    if (n <= number) ClearMatch();
+                }
+                rounds[n] = new RoundState(match, attempt, mode);
+                rounds[n].Observe(candidate.Sample, candidate.At);
+                rematchNotice = false;
+            }
+            advance = null;
+            number = n;
+            interrupted = false;
+            if (!rounds.TryGetValue(n, out var state)) rounds[n] = state = new(match, 1, mode);
+            state.Observe(sample, ms);
+            Retrying = state.Retrying;
+            return events;
+        }
+        if (InMatch)
+        {
+            if (Active?.Pending("종료 결과 미확인") is { } p) events.Add(p);
+            ClearMatch();
+        }
         if (committed) return events;
         var checking = retry.Pending > 0;
         sample = retry.Observe(sample);
         Retrying = manual ? 0 : retry.Pending;
-        if (checking || Retrying > 0) ResetVotes();
-        if (sample.Battle && !sample.OpenMatch)
+        if (checking || Retrying > 0) { votes = 0; signature = ""; }
+        if (!sample.Conflict && draft != null && (draft.Trusted && !sample.Trusted || draft.Rate != null && sample.Rate == null))
         {
-            if (sample.Round == null && draft?.Round != null) return events;
-
-            if (match == "" || sample.Round < lastRound || ms - lastBattle > 180000 ||
-                (rounds.TryGetValue(sample.Round!.Value, out var previous) && previous.Title != null &&
-                 sample.Title != null && previous.Title != sample.Title && draft == null))
-                NewMatch();
-            lastRound = sample.Round; lastBattle = ms;
-            if (sample.Round == draft?.Round && draft != null)
-            {
-                if (sample.Title.HasValue && draft.Title.HasValue && sample.Title != draft.Title && !sample.Conflict && !draft.Conflict)
-                {
-                    if (ms - lastValid < 1500) return events;
-                    Close(); NewMatch();
-                }
-                else if (sample.Side == 0 && draft.Side > 0 && ms - lastValid < 1500)
-                {
-                    var own = draft.Side == 1 ? sample.Left : sample.Right;
-                    if (own != null && string.IsNullOrWhiteSpace(own.Nick))
-                        sample = sample with { Side = draft.Side, Rate = own.Rate, Breaks = own.Breaks, Mc = own.Breaks > 0 ? false : null };
-                }
-                if (draft != null) sample = MergeRound(draft, sample);
-            }
-            lastRound = sample.Round;
-            var column = sample.Side == 1 ? sample.Left : sample.Side == 2 ? sample.Right : null;
-            sample = sample with { MatchId = match, Trusted = false, Breaks = column?.Breaks ?? sample.Breaks };
-            rounds[sample.Round!.Value] = sample;
-        }
-        else if (!sample.Conflict && draft != null && (draft.Trusted && !sample.Trusted || draft.Rate != null && sample.Rate == null))
-        {
-            ResetVotes();
+            votes = 0; signature = "";
             if (!manual) return events;
             sample = draft;
         }
-        string next = $"{sample.Fingerprint}/{sample.Trusted}/{sample.Ended}";
+        string next = $"{sample.Fingerprint}/{sample.Trusted}/{sample.Ended}/{sample.Player}";
         if (next != signature || ms - lastValid > 1400)
         {
             signature = next; votes = 0; first = ms;
         }
+        if (votes > 0 && ms <= lastValid) return events;
         votes++; lastValid = ms;
+        sample = sample with { StableReadings = votes };
         draft = sample;
         if (manual)
         {
@@ -148,17 +192,12 @@ internal sealed class Tracker
             events.Add(sample with { Trusted = false, Source = "hotkey", Reason = sample.Conflict ? sample.SongCheck : "단축키 캡처 · 직접 확인" });
         }
         else if (Retrying > 0) return events;
-        else if (retry.Exhausted && sample.Round == null)
+        else if (retry.Exhausted)
         {
             committed = true;
             events.Add(sample with { Trusted = false, Reason = sample.SongCheck });
         }
-        else if (sample.Battle && !sample.OpenMatch && sample.Ended && sample.Round != null && votes >= 3 && ms - first >= 450)
-        {
-            committed = true;
-            events.Add(sample with { Trusted = false });
-        }
-        else if ((!sample.Battle || sample.OpenMatch) && votes >= 3 && ms - first >= 260 && (sample.Trusted || ms - first >= 1100))
+        else if (votes >= 3 && ms - first >= 260 && (sample.Trusted || ms - first >= 1100))
         {
             committed = true;
             events.Add(sample);
@@ -166,107 +205,38 @@ internal sealed class Tracker
         return events;
     }
 
-    void NewMatch()
-    {
-        match = Guid.NewGuid().ToString("N");
-        rounds.Clear();
-        lastRound = null;
-    }
-
     internal static Play MergeRound(Play prior, Play next)
     {
-        if (prior.Round != next.Round || prior.Profile != next.Profile ||
-            prior.Title != null && next.Title != null && prior.Title != next.Title) return next;
-        static SideResult? Merge(SideResult? old, SideResult? fresh)
+        if (prior.Round != next.Round || prior.Profile != next.Profile) return next;
+        if (next.Left?.Raw == null || next.Right?.Raw == null) return next;
+        int? raw = prior.Side == 1 ? next.Left.Raw : prior.Side == 2 ? next.Right.Raw : null;
+        return prior with
         {
-            if (fresh == null || old == null) return fresh ?? old;
-            return fresh with
-            {
-                Nick = string.IsNullOrWhiteSpace(fresh.Nick) ? old.Nick : fresh.Nick,
-                Rate = fresh.Rate ?? old.Rate, Breaks = fresh.Breaks ?? old.Breaks,
-                Raw = fresh.Raw ?? old.Raw
-            };
-        }
-        var left = Merge(prior.Left, next.Left);
-        var right = Merge(prior.Right, next.Right);
-        var side = next.Side;
-        bool summary = next.Left?.Raw != null && next.Right?.Raw != null;
-        if (summary && side == 0) side = prior.Side;
-        var own = side == 1 ? left : side == 2 ? right : null;
-        bool mismatch = own?.Raw is > 350000 && own.Rate is int rate && Math.Abs(own.Raw.Value / 100 - rate) > 1;
-        return next with
-        {
-            Name = next.Title == null && prior.Title != null ? prior.Name : next.Name,
-            Title = next.Title ?? prior.Title, Button = summary ? prior.Button ?? next.Button : next.Button ?? prior.Button,
-            Pattern = summary ? prior.Pattern ?? next.Pattern : next.Pattern ?? prior.Pattern,
-            Judge = next.Judge ?? prior.Judge, Left = left, Right = right, Side = side, Rate = own?.Rate ?? next.Rate,
-            Raw = own?.Raw, Breaks = own?.Breaks, Mc = own?.Breaks > 0 ? false : next.Mc ?? (summary ? prior.Mc : null),
-            Jacket = summary && prior.Conflict ? prior.Jacket : next.Jacket ?? (summary ? prior.Jacket : null),
-            Reason = next.Conflict ? next.SongCheck : summary && prior.Conflict ? prior.SongCheck :
-                summary ? (mismatch ? "마지막 RATE와 결과 점수 불일치 · 직접 확인" : "결과 행 확인 · 본인 열과 최종 기록 확인") : next.Reason,
-            Gear = next.Gear == 0 ? prior.Gear : next.Gear, Trusted = false
+            Left = prior.Left is { } l ? l with { Raw = next.Left.Raw } : next.Left,
+            Right = prior.Right is { } r ? r with { Raw = next.Right.Raw } : next.Right,
+            Raw = raw, Trusted = false, Ended = true, Summary = next.Summary,
+            Reason = raw / 100 != prior.Rate ? "마지막 RATE와 결과 점수 불일치" : "결과 행 확인"
         };
     }
 
-    static bool Matches(Play old, Play row)
-    {
-        if (row.Profile != old.Profile || row.Round != old.Round) return false;
-        if (old.Title != null) return row.Title == old.Title;
-        // A partially obscured song name needs independent evidence from both score columns.
-        static bool Aligned(int? rate, int? raw) => rate.HasValue && raw is > 350000 && Math.Abs(raw.Value / 100 - rate.Value) <= 1;
-        return Aligned(old.Left?.Rate, row.Left?.Raw) && Aligned(old.Right?.Rate, row.Right?.Raw);
-    }
-    public List<Play> ObserveSummary(Layout layout, IReadOnlyList<Play> rows, long ms, bool manual)
+    public List<Play> ObserveSummary(Layout layout, IReadOnlyList<Play> rows, long ms, bool manual = false)
     {
         var events = new List<Play>();
         advance = null;
-        Retrying = 0;
-        if (lastLayout.Kind != Screen.MatchResult) { summaryVotes = 0; summaryRetries.Clear(); }
-        missing = 0;
-        if (rows.Count == 0) { summaryVotes = 0; return events; }
-        if (!manual)
-        {
-            rows = rows.Select(row =>
-            {
-                int number = row.Round!.Value;
-                if (!summaryRetries.TryGetValue(number, out var check)) summaryRetries[number] = check = new();
-                var result = check.Observe(row);
-                Retrying = Math.Max(Retrying, check.Pending);
-                return result;
-            }).ToArray();
-        }
-        string key = string.Join('|', rows.Select(p => $"{p.Round}/{p.Title}/{p.Left?.Raw}/{p.Right?.Raw}"));
-        if (key != summaryKey || lastLayout.Kind != Screen.MatchResult) { summaryVotes = 0; summaryKey = key; }
-        if (lastLayout.Kind != Screen.MatchResult && committed) draft = null;
-        if (lastLayout.Kind != Screen.MatchResult || summaryVotes == 0) committed = false;
+        Retrying = missing = 0;
+        if (draft != null && Flush() is { } pending) events.Add(pending);
+        committed = false;
         lastLayout = layout;
-        if (committed || (++summaryVotes < 2 || Retrying > 0) && !manual) return events;
-        if (draft != null && !rows.Any(r => Matches(draft, r)))
+        interrupted = true;
+        MissingRoundData = !spectator && rows.Count > 0 && !InMatch;
+        if (spectator) return events;
+        foreach (var row in rows.OrderBy(r => r.Round))
         {
-            var disputed = rows.FirstOrDefault(r => r.Round == draft.Round && r.Conflict);
-            if (disputed != null)
-                draft = draft with { Name = disputed.Name, Title = disputed.Title, Jacket = disputed.Jacket, Reason = disputed.SongCheck };
-            if (Flush() is { } other) events.Add(other);
+            if (row.Round is not int n || !rounds.TryGetValue(n, out var state)) continue;
+            var paired = state.Pair(row, ms, n != number);
+            Retrying = Math.Max(Retrying, state.Retrying);
+            if (paired != null) events.Add(paired);
         }
-        if (match == "" || ms - lastBattle > 180000 ||
-            rows.Any(p => rounds.TryGetValue(p.Round!.Value, out var old) && old.Title != null && old.Title != p.Title)) NewMatch();
-        foreach (var p in rows)
-        {
-            int n = p.Round!.Value;
-            if (!rounds.TryGetValue(n, out var old) || !Matches(old, p))
-            {
-                if (!manual) continue;
-            }
-            var merged = old != null && Matches(old, p) ? MergeRound(old, p) : p;
-            merged = merged with { MatchId = match, Trusted = false, Source = manual ? "hotkey" : "live" };
-            rounds[n] = merged;
-            events.Add(merged);
-            draft = merged;
-            lastRound = n;
-        }
-        lastBattle = ms;
-        MissingRoundData = events.Count == 0;
-        committed = true;
         return events;
     }
 }

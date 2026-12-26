@@ -1,206 +1,275 @@
 using System.Diagnostics;
-using System.Windows.Media.Imaging;
+using System.Threading.Channels;
 using OpenCvSharp;
 using VTrack.Recognition;
+using Tracker = VTrack.Recognition.Tracker;
+
 namespace VTrack.Capture;
 
 internal sealed record Feed(IntPtr Hwnd, string Message, int Width = 0, int Height = 0, Layout Layout = default,
-    Analysis? Scan = null, BitmapSource? Preview = null, long TimeMs = 0, bool Manual = false, bool Settled = false, bool MissingRoundData = false,
-    string? DetectedNick = null, int Retrying = 0);
+    long TimeMs = 0, bool Settled = false, bool MissingRoundData = false, string? DetectedNick = null, int Retrying = 0);
 
 internal sealed class MonitorLoop : IDisposable
 {
     readonly Analyzer analyzer = new();
-    readonly object ocrGate = new();
     readonly Func<Catalog> songs;
     readonly Func<Preferences> settings;
     readonly Action<Feed> update;
     readonly Action<Play> save;
+    readonly Action<int>? leaveResult;
     readonly Func<IntPtr> findGame, foreground;
-    int manual;
-    public MonitorLoop(Func<Catalog> db, Func<Preferences> config, Action<Feed> onFrame, Action<Play> onSave, Func<IntPtr>? window = null, Func<IntPtr>? active = null)
+    public MonitorLoop(Func<Catalog> db, Func<Preferences> config, Action<Feed> onFrame, Action<Play> onSave,
+        Func<IntPtr>? window = null, Func<IntPtr>? active = null, Action<int>? leaveResult = null)
     {
         findGame = window ?? Desktop.FindGame; foreground = active ?? Desktop.GetForegroundWindow;
         songs = db; settings = config; update = onFrame; save = onSave;
+        this.leaveResult = leaveResult;
     }
-    public void Request() => Interlocked.Exchange(ref manual, 1);
-    internal static BitmapSource Bitmap(Mat bgr)
+    internal static System.Windows.Media.Imaging.BitmapSource Bitmap(Mat bgr)
     {
-        var image = BitmapSource.Create(bgr.Width, bgr.Height, 96, 96, System.Windows.Media.PixelFormats.Bgr24, null,
-            bgr.Data, checked((int)bgr.Step() * bgr.Height), (int)bgr.Step());
-        image.Freeze(); return image;
+        var image = System.Windows.Media.Imaging.BitmapSource.Create(bgr.Width,bgr.Height,96,96,System.Windows.Media.PixelFormats.Bgr24,
+            null,bgr.Data,checked((int)bgr.Step()*bgr.Height),(int)bgr.Step());
+        image.Freeze();
+        return image;
     }
-    public Feed Inspect(string path)
+    sealed record Frame(IntPtr Game, Preferences Config, Mat Image, Layout Layout, long Ms, int Generation) : IDisposable
     {
-        var cfg = settings();
-        var bytes = File.ReadAllBytes(path);
-        using var img = Cv2.ImDecode(bytes, ImreadModes.Color);
-        if (img.Empty() || img.Width < 150 || img.Height < 120) throw new InvalidDataException("분석할 수 없는 이미지입니다.");
-        Analysis a;
-        lock (ocrGate) a = analyzer.Read(img, songs(), cfg);
-        if (a.Result is { HasReading: true })
-        {
-            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
-            var preview = cfg.KeepReviewImage ? ReviewImage.Crops(img, a) : null;
-            Play FileResult(Play p) => p with
-            {
-                Source = "file", SourceId = a.Rounds != null ? $"{hash}/{p.Round}" : hash,
-                Reason = p.Trusted ? "파일에서 읽은 기록 확인" : p.Reason, Preview = preview
-            };
-            a = a with { Result = FileResult(a.Result), Rounds = a.Rounds?.Select(FileResult).ToArray() };
-        }
-        else a = a with { Result = null };
-        using var marked = ReviewImage.Mark(img, a);
-        return new(0, a.Result == null ? "지원하는 결과 패널을 찾지 못했습니다." : a.Detail, img.Width, img.Height, a.Layout, a, Bitmap(marked));
+        public void Dispose() => Image.Dispose();
     }
-
     public async Task Run(CancellationToken ct)
     {
-        long lastPicture = 0, lastFrame = 0, lastLight = 0;
-        int lastGear = -1, lastSide = -1;
-        string? lastNick = null;
-        int generation = -1, profile = -1;
-        GameCapture? capture = null;
-        Recognition.Tracker tracker = new();
-        GearFilter gears = new();
-        ProfileReader reader = new();
-        IntPtr game = 0;
-        var clock = Stopwatch.StartNew();
-        string lastState = "";
-        void Pause(string state)
-        {
-            reader.Reset();
-            if (lastState == state) return;
-            lastState = state;
-            update(new Feed(game, state));
-        }
-        void End()
-        {
-            capture?.Dispose(); capture = null;
-            if (tracker.Flush() is { } pending) save(pending);
-            tracker = new(); gears = new(); game = 0; generation = -1;
-        }
+        // A slow OCR pass must not stall GPU readback on the transition into RESULT.
+        var frames = Channel.CreateBounded<Frame>(new BoundedChannelOptions(4) {
+            SingleWriter = true, SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest
+        },f => f.Dispose());
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var source = Task.Run(() => Capture(frames.Writer,stop.Token));
         try
         {
-            int delay = 0;
-            while (!ct.IsCancellationRequested)
+            await foreach (var f in frames.Reader.ReadAllAsync(ct))
             {
-                await Task.Delay(delay, ct);
-                delay = 320;
-                try
+                using (f)
                 {
-                    var cfg = settings();
-                    if (profile != cfg.Profile)
+                    if (f.Game == 0)
                     {
-                        tracker = new(); reader.Reset(); profile = cfg.Profile;
-                    }
-                    if (cfg.Gear != lastGear || cfg.Side != lastSide || cfg.GameNick != lastNick)
-                    {
-                        tracker.ResetVotes(); reader.Reset(); gears = new(); lastGear = cfg.Gear; lastSide = cfg.Side; lastNick = cfg.GameNick;
-                    }
-                    if (game == 0 || !Desktop.IsWindow(game) || capture?.Closed == true)
-                    {
-                        End();
-                        game = findGame();
-                    }
-                    if (game == 0) { Pause("DJMAX 실행을 기다리는 중"); delay = 1350; continue; }
-                    if (Desktop.Client(game).Width < 160 || foreground() != game)
-                    {
-                        capture?.Dispose(); capture = null;
-                        tracker.ResetVotes(); Pause("게임으로 돌아가면 감지를 재개합니다"); delay = 550; continue;
-                    }
-                    if (capture == null)
-                    {
-                        Pause("게임 창 연결 중");
-                        capture = new GameCapture(game);
-                        lastLight = lastFrame = clock.ElapsedMilliseconds; generation = -1;
-                        delay = 90;
+                        if (tracker.Flush() is { } unfinished) save(unfinished);
+                        tracker = new(); lastGame = 0; panel = null;
                         continue;
                     }
-                    using var frame = capture.Next();
-                    var now = clock.ElapsedMilliseconds;
-                    if (generation != capture.Revision) { tracker.ResetVotes(); reader.Reset(); generation = capture.Revision; }
-                    if (frame == null)
+                    if (foreground() != f.Game || settings().Profile != f.Config.Profile) continue;
+                    try { Analyze(f); }
+                    catch (Exception e) when (e is OpenCVException or InvalidDataException or ArgumentException or OverflowException or
+                        Microsoft.ML.OnnxRuntime.OnnxRuntimeException or System.Runtime.InteropServices.COMException)
                     {
-                        delay = 110;
-                        if (now - lastFrame > 4300)
-                        {
-                            Pause("새 프레임 대기 · 캡처 재연결 중");
-                            capture.Dispose(); capture = null; delay = 850;
-                        }
-                        continue;
+                        update(new Feed(f.Game,"화면 일부를 읽지 못했습니다. 다음 화면에서 다시 확인합니다."));
                     }
-                    lastFrame = now;
-                    bool force = Interlocked.Exchange(ref manual, 0) != 0;
-                    using (var tiny = frame.Resize(new Size(80, 45), 0, 0, InterpolationFlags.Nearest))
-                    {
-                        var avg = Cv2.Mean(tiny);
-                        if (avg.Val0 + avg.Val1 + avg.Val2 > 7) lastLight = now;
-                        else if (now - lastLight > 4500 && !force)
-                        {
-                            Pause("검은 화면 감지 · 보더리스 모드 또는 이미지 열기를 사용하세요.");
-                            tracker.ResetVotes(); delay = 800; continue;
-                        }
-                    }
-                    var layout = LayoutFinder.Find(frame, cfg.Gear);
-                    if (layout.Kind is Screen.Other or Screen.Round)
-                        layout = layout with { Gear = cfg.Gear == 0 ? gears.Read(layout.Gear) : cfg.Gear };
-                    Analysis? a = null;
-                    var phase = layout.Label;
-                    if (layout.IsResult || layout.Kind == Screen.Round)
-                    {
-                        if (!tracker.Settled || force || layout.Kind == Screen.Round || layout.Kind != tracker.LastScreen)
-                        {
-                            lock (ocrGate) a = analyzer.Read(frame, songs(), cfg, layout);
-                            if (a.Result != null && cfg.KeepReviewImage && (!a.Result.Trusted || force))
-                                a = a with { Result = a.Result with { Preview = ReviewImage.Crops(frame, a) } };
-                        }
-                        if (layout.Kind == Screen.Round) { phase = "대전 · 라운드 추적 중"; delay = 105; }
-                        else { delay = tracker.Settled ? 340 : 105; phase = tracker.Settled ? "결과 확인 완료" : $"{layout.Label} · 확인 중"; }
-                    }
-                    MenuProfile? card = null;
-                    bool readName = cfg.ReadProfile && !force && layout.Kind is Screen.Select or Screen.Other;
-                    if (readName && reader.Due(now))
-                    {
-                        lock (ocrGate) card = analyzer.ReadMenu(frame);
-                    }
-                    if (ct.IsCancellationRequested || settings() != cfg || foreground() != game) { reader.Reset(); continue; }
-                    if (force && a == null) a = new Analysis(layout, null, [], "보이는 영역에서 지원하는 결과를 찾지 못했습니다.");
-                    var currentSize = Desktop.Client(game);
-                    if (Math.Abs(currentSize.Width - frame.Width) > 2 || Math.Abs(currentSize.Height - frame.Height) > 2)
-                    {
-                        tracker.ResetVotes(); reader.Reset(); delay = 95; continue;
-                    }
-                    string? detected = null;
-                    if (!readName) reader.Reset();
-                    else if (reader.Due(now)) detected = reader.Observe(card, cfg.GameNick, now);
-                    var actions = layout.Kind == Screen.MatchResult
-                        ? tracker.ObserveSummary(layout, a?.Rounds ?? [], now, force)
-                        : tracker.Observe(layout, a?.Result, now, force);
-                    foreach (var p in actions) save(p);
-                    if (force) phase = a?.Result is not { HasReading: true } ? "결과 미인식 · 화면 인식 탭 확인" : actions.Count == 0 ? "이미 처리된 플레이입니다" : "검토함에 저장했습니다";
-                    BitmapSource? preview = null;
-                    if (a != null && (force || now - lastPicture > 950 || tracker.Settled))
-                    {
-                        using var marked = ReviewImage.Mark(frame, a);
-                        preview = Bitmap(marked); lastPicture = now;
-                    }
-                    lastState = "";
-                    if (tracker.MissingRoundData) phase = "대전 종료 · 경기 중 RATE 미확인";
-                    if (tracker.Retrying > 0) phase = $"곡명·재킷 불일치 · 재확인 {tracker.Retrying}/{JacketRetry.Limit}";
-                    update(new Feed(game, phase, frame.Width, frame.Height, layout, a, preview, clock.ElapsedMilliseconds - now, force, tracker.Settled, tracker.MissingRoundData, detected, tracker.Retrying));
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
-                catch (Exception ex)
-                {
-                    capture?.Dispose(); capture = null;
-                    Pause($"캡처 재시도 · {ex.GetType().Name} 0x{ex.HResult:X8}");
-                    delay = 4200;
                 }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        finally { End(); }
+        finally
+        {
+            stop.Cancel();
+            await source;
+            while (frames.Reader.TryRead(out var f)) f.Dispose();
+            if (tracker.Flush() is { } pending) save(pending);
+        }
     }
-    public void Dispose() { lock (ocrGate) analyzer.Dispose(); }
+
+    async Task Capture(ChannelWriter<Frame> writer,CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        GameCapture? capture = null;
+        IntPtr game = 0;
+        int generation = 0, revision = -1;
+        long lastFrame = 0;
+        string? state = null;
+        bool hadWindow = false;
+        int delay = 1;
+        void Pause(string label)
+        {
+            if (state == label) return;
+            state = label;
+            update(new Feed(game,label));
+        }
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(delay,ct);
+                try
+                {
+                    if (game == 0 || !Desktop.IsWindow(game) || capture?.Closed == true)
+                    {
+                        capture?.Dispose(); capture = null; game = findGame();
+                    }
+                    if (game == 0)
+                    {
+                        if (hadWindow)
+                        {
+                            writer.TryWrite(new(0,settings(),new Mat(),default,clock.ElapsedMilliseconds,generation));
+                            hadWindow = false;
+                        }
+                        Pause("DJMAX 대기"); delay = 1300; continue;
+                    }
+                    hadWindow = true;
+                    if (Desktop.Client(game).Width < 160 || foreground() != game)
+                    {
+                        capture?.Dispose(); capture = null; Pause("게임 비활성"); delay = 460; continue;
+                    }
+                    if (capture == null)
+                    {
+                        capture = new GameCapture(game);
+                        lastFrame = clock.ElapsedMilliseconds; revision = -1;
+                    }
+                    var cfg = settings();
+                    Mat? image = capture.Next();
+                    long now = clock.ElapsedMilliseconds;
+                    if (image == null)
+                    {
+                        delay = 82;
+                        if (now - lastFrame > 4200)
+                        {
+                            capture.Dispose(); capture = null; delay = 500;
+                            Pause("게임 화면에 연결할 수 없습니다. 창 모드 또는 보더리스를 확인해 주세요.");
+                        }
+                        continue;
+                    }
+                    try
+                    {
+                        var size = Desktop.Client(game);
+                        delay = 95;
+                        if (foreground() != game || Math.Abs(image.Width-size.Width)>2 || Math.Abs(image.Height-size.Height)>2) continue;
+                        if (revision != capture.Revision) { generation++; revision = capture.Revision; }
+                        state = null; lastFrame = now;
+                        var layout = LayoutFinder.Find(image,cfg.Gear);
+                        delay = layout.Kind switch
+                        {
+                            Screen.MatchResult => 105, Screen.Round => 164,
+                            Screen.Other or Screen.Select => 310, _ => 165
+                        };
+                        writer.TryWrite(new(game,cfg,image,layout,now,generation));
+                        image = null; // ownership passed to the bounded queue
+                    }
+                    finally { image?.Dispose(); }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    capture?.Dispose(); capture = null;
+                    Pause("게임 화면에 연결할 수 없습니다. 창 모드 또는 보더리스를 확인해 주세요.");
+                    delay = 3200;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { capture?.Dispose(); writer.TryComplete(); }
+    }
+
+    Tracker tracker = new();
+    readonly ProfileReader reader = new();
+    GearFilter gears = new();
+    Preferences? previous;
+    int revision = -1;
+    IntPtr lastGame;
+    long lastMenu = -1000;
+    ImageProof? panel;
+    string? lastValues;
+    bool mayHaveVisibleResult = true;
+    long awaySince = -1;
+    int awayVotes;
+
+    static ImageProof Encode(Mat frame,string kind) =>
+        new(frame.ImEncode(".jpg",new ImageEncodingParam(ImwriteFlags.JpegQuality,95)),DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),kind);
+
+    void Analyze(Frame f)
+    {
+        var start = Stopwatch.GetTimestamp();
+        var cfg = f.Config;
+        if (previous?.Profile != cfg.Profile || lastGame != f.Game)
+        {
+            if (tracker.Flush() is { } pending) save(pending);
+            tracker = new(); reader.Reset(); panel = null; lastValues = null;
+            mayHaveVisibleResult = true; awayVotes = 0; awaySince = -1;
+        }
+        if (previous?.GameNick != cfg.GameNick || previous.Side != cfg.Side || previous.ReadProfile != cfg.ReadProfile)
+        {
+            tracker.ResetIdentity(); reader.Reset();
+        }
+        if (revision != f.Generation || previous?.Gear != cfg.Gear)
+        {
+            if (previous?.Gear != cfg.Gear) tracker.ResetLane();
+            tracker.ResetVotes(); reader.Reset(); gears = new();
+        }
+        previous = cfg; lastGame = f.Game; revision = f.Generation;
+        var layout = f.Layout;
+        if (layout.Kind is Screen.Other or Screen.Round)
+            layout = layout with { Gear = cfg.Gear == 0 ? gears.Read(layout.Gear) : cfg.Gear };
+        string? detected = null;
+        var game = f.Image;
+        var actions = new List<Play>();
+        if (layout.Kind is Screen.Select or Screen.Other && f.Ms - lastMenu >= 400)
+        {
+            lastMenu = f.Ms;
+            var card = analyzer.ReadMenu(game);
+            if (cfg.ReadProfile && reader.Due(f.Ms)) detected = reader.Observe(card,cfg.GameNick,f.Ms);
+            string hint = analyzer.ReadMatchHint(game,tracker.CouldRematch);
+            if (hint == "" && card != null) hint = "menu";
+            actions.AddRange(tracker.Context(hint,f.Ms));
+        }
+        else if (layout.Kind is not (Screen.Select or Screen.Other)) reader.Reset();
+        Analysis? scan = null;
+        if (layout.Kind == Screen.Round && !tracker.Spectator ||
+            layout.Kind == Screen.MatchResult && tracker.NeedSummary ||
+            layout.IsResult && layout.Kind != Screen.MatchResult && (!tracker.Settled || layout.Kind != tracker.LastScreen))
+            scan = analyzer.Read(game,songs(),cfg,layout,tracker.VerifiedLane,tracker.WantRow);
+        if (settings().Profile != cfg.Profile || settings().GameNick != cfg.GameNick) return;
+        if (layout.Kind == Screen.MatchResult)
+        {
+            if (tracker.CouldRematch) actions.AddRange(tracker.Context(analyzer.RematchHint(game),f.Ms));
+            var rows = scan?.Rounds ?? [];
+            if (rows.Count > 0)
+            {
+                var screen = Encode(game,"summary");
+                rows = rows.Select(r => r with { Summary = screen }).ToArray();
+            }
+            actions.AddRange(tracker.ObserveSummary(layout,rows,f.Ms));
+        }
+        else
+        {
+            var p = scan?.Result;
+            if (p is { HasReading: true })
+            {
+                if (layout.Kind == Screen.Round)
+                {
+                    string key = $"{p.Fingerprint}/{p.Lead}/{p.Leader}/{p.Ended}/{p.Gear}/{game.Width}/{game.Height}";
+                    if (lastValues != key || panel == null || p.At-panel.At > 1000)
+                        panel = Encode(game,"panel");
+                    lastValues = key;
+                    p = p with { Picture = panel };
+                }
+                else p = p with { Picture = Encode(game,"result") };
+            }
+            actions.AddRange(tracker.Observe(layout,p,f.Ms));
+        }
+        if (layout.Kind != Screen.Round) { panel = null; lastValues = null; }
+        foreach (var p in actions) save(p);
+        if (layout.IsResult)
+        {
+            mayHaveVisibleResult = true; awayVotes = 0; awaySince = -1;
+        }
+        else if (mayHaveVisibleResult)
+        {
+            if (awaySince < 0) awaySince = f.Ms;
+            bool confirmed = layout.Kind is Screen.Select or Screen.Round;
+            // A resize, Alt+Tab, a dark fade or one failed OCR pass isn't another play.
+            if (++awayVotes >= 2 && (confirmed || f.Ms - awaySince > 5000 && LayoutFinder.HasEdges(game,layout.Frame)))
+            {
+                leaveResult?.Invoke(cfg.Profile);
+                mayHaveVisibleResult = false;
+            }
+        }
+        update(new Feed(f.Game,layout.Label,game.Width,game.Height,layout,
+            (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,tracker.Settled,tracker.MissingRoundData,detected,tracker.Retrying));
+    }
+    public void Dispose() => analyzer.Dispose();
 }

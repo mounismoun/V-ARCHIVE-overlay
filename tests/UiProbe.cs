@@ -41,13 +41,24 @@ internal static partial class Program
                 File.Copy(Path.Combine(jackets, $"{id}.jpg"), Path.Combine(target, $"{id}.jpg"));
             s.Jackets.Load(db, null, null, default).GetAwaiter().GetResult();
         }
-        var w = new MainWindow(s, true);
-        Open(w); var root = (FrameworkElement)w.Content;
-        Render(root, folder, "home");
-        var record = new Play { Name = "DIE IN", Title = 553, Button = 6, Pattern = "SC", Judge = "NM", Rate = 9938, Mc = true, Ended = true, Breaks = 0, Reason = "검토 항목 예시" };
+        var fake = new Fake();
+        var w = new MainWindow(s,true,new Archive.Api(fake));
+        Open(w);
+        var root = (FrameworkElement)w.Content;
+        w.ArchiveName.Text = "fixture";
+        Render(root,folder,"setup-light");
+        w.FirstDark.IsChecked = true;
+        Render(root,folder,"setup-dark");
+        Check(s.Dark && w.ArchiveName.Text == "fixture","theme change in setup");
+        var login = w.LinkAccount("fixture",(7,"fixture-key-not-real"));
+        while (!login.IsCompleted) w.Dispatcher.Invoke(() => { },DispatcherPriority.ApplicationIdle);
+        login.GetAwaiter().GetResult();
+        Check(!w.Setup.IsVisible && w.Main.IsVisible && fake.Posts == 0,"successful onboarding without test post");
+        Render(root,folder,"empty");
+        var record = new Play { Profile=7, Name="DIE IN",Title=553,Button=6,Pattern="SC",Judge="NM",Rate=9938,Mc=true,Ended=true,Breaks=0,Trusted=true,Reason="검토 항목 예시" };
         Play Example(int title, int button, string pattern, int rate, int breaks, int minutes) => record with
         {
-            Id = Guid.NewGuid().ToString("N"), Session = w.SessionId, Title = title, Name = db.Get(title)!.Name,
+            Id = Guid.NewGuid().ToString("N"), Session = "ui", Title = title, Name = db.Get(title)!.Name,
             Button = button, Pattern = pattern, Rate = rate, Breaks = breaks, Mc = breaks == 0, At = record.At - minutes * 60000L
         };
         var samples = new[]
@@ -57,105 +68,117 @@ internal static partial class Program
             Example(101, 6, "MX", 10000, 0, 9), Example(81, 6, "HD", 9908, 2, 6),
             Example(789, 4, "SC", 9981, 0, 3), Example(553, 6, "SC", 9957, 0, 0)
         };
-        foreach (var p in samples) s.Save(p, db, false, false);
-        s.Save(record, db, true, false);
-        w.ReviewTab.IsChecked = true;
-        Render(root, folder, "review");
-        w.HomeTab.IsChecked = true;
-        Render(root, folder, "history");
-        if (jackets != null) Check(w.HeroJacket.Source != null && ((Row)w.PlayList.Items[0]).Jacket != null, "history jackets");
-        w.Search.Text = "NO RESULTS";
-        Check(w.PlayList.Items.Count == 0, "search");
-        w.Search.Clear();
-        w.OptionsTab.IsChecked = true;
-        Render(root, folder, "settings");
-        foreach (var button in new[] { w.B4, w.B5, w.B8, w.B6 })
+        var all = samples.Concat(new[] { Example(553,6,"SC",9908,2,55),Example(553,6,"SC",9917,1,48),
+            Example(553,6,"SC",9876,6,43),Example(553,6,"SC",9933,1,38) }).OrderBy(p=>p.At).ToArray();
+        byte[]? bytes = file == null ? null : File.ReadAllBytes(file);
+        for (int i = 0; i < all.Length; i++)
         {
-            button.IsChecked = false;
-            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var p = all[i];
+            s.Save(p,db,false,false);
+            s.Finish(p.Id,i%3 == 0 ? States.Unchanged : States.Posted,"");
+            if (bytes != null)
+                s.Attach(p with { Picture = new([..bytes,(byte)i],p.At,"result") });
         }
-        Check(w.B6.IsChecked == true && s.Settings.Buttons.SequenceEqual(new[] { 6 }), "sync filters apply immediately and keep at least one button");
-        w.ScanTab.IsChecked = true;
-        Check(w.DetectNick.IsChecked == true && w.GameNick.IsReadOnly, "detect name initially");
-        w.AcceptProfileName("Player1");
-        Check(w.GameNick.Text == "Player1" && s.Settings is { GameNick: "Player1", ReadProfile: true }, "persist detected identity");
-        Render(root, folder, "scan");
-        w.DetectNick.IsChecked = false;
-        w.DetectNick.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        w.AcceptProfileName("Other");
-        Check(!w.GameNick.IsReadOnly && s.Settings.GameNick == "Player1" && !s.Settings.ReadProfile, "manual override wins");
-        var edit = new RecordWindow(db, s, s.Settings, "ui", s.Get(record.Id));
-        edit.WindowStartupLocation = WindowStartupLocation.Manual; edit.Left = -14000; edit.Top = -14000;
-        edit.Dispatcher.BeginInvoke(new Action(() =>
+        var review = record with { Trusted=false, Jacket=new(81,"Nightmare",false,true), Picture=bytes == null ? null : new(bytes,record.At,"result") };
+        s.Save(review,db,true,false);
+        s.Attach(review);
+        w.Reload();
+        Check(w.HistoryList.Items.Count == 12 && w.PlayCount.Text == "12","history count");
+        w.SettingsTab.IsChecked = true;
+        w.PinSwitch.IsChecked = true; w.PinInput.Text = "PlayerOne";
+        var apply = Find<Button>(w.PinBox).First();
+        Click(apply);
+        Check(s.Settings.GameNick == "PlayerOne" && w.PlayerName.Text == "PlayerOne","pin game nickname");
+        w.LimitInput.Text = "500"; Click(w.ApplyStorage);
+        Check(s.Settings.LimitMb == 500,"set capture limit");
+        w.LimitInput.Text = "499"; Check(!w.ApplyStorage.IsEnabled,"reject small capacity");
+        w.LimitInput.Text = "10001"; Check(!w.ApplyStorage.IsEnabled,"reject oversized capacity");
+        w.LimitInput.Text = "10000"; Click(w.ApplyStorage);
+        Check(s.Settings.LimitMb == 10000, "set upper limit through settings");
+        w.LimitInput.Text = "2000"; Click(w.ApplyStorage);
+        w.OverlaySwitch.IsChecked = false; Check(!s.Settings.ShowOverlay,"turn overlay off");
+        w.OverlaySwitch.IsChecked = true; Check(s.Settings.ShowOverlay,"turn overlay on");
+        w.Toast.Visibility = Visibility.Collapsed;
+        foreach (var dark in new[] { true,false })
         {
-            Render((FrameworkElement)edit.Content, folder, "edit");
-            edit.Rate.Text = "100.05";
-            Check(!edit.Save.IsEnabled, "invalid rate blocks review");
-            edit.Rate.Text = "99.38";
-            Check(edit.Save.IsEnabled, "valid review form");
-            edit.Save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        }));
-        Check(edit.ShowDialog() == true, "review accepted");
-        if (jackets != null)
-        {
-            var mismatch = record with { Id = "disputed", Jacket = new JacketHit(81, "Nightmare", false, true) };
-            var pending = s.Save(mismatch, db, true, false);
-            var compare = new RecordWindow(db, s, s.Settings, "ui", pending);
-            Open(compare);
-            Check(compare.UseJacket.IsVisible && compare.AlternateJacket.Source != null, "alternate shown");
-            compare.UseJacket.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(compare.SongList.SelectedItem is Song { Title: 81 } && compare.DetailJacket.Source == s.Jackets.Image(81), "choose jacket candidate");
-            compare.Close();
-        }
-        Check(s.Get(record.Id)?.Status == States.Local && s.Counts(0).Pending == 0, "manual review stays local");
-        var details = new RecordWindow(db, s, s.Settings, "ui", s.Recent(0)[0]);
-        Open(details);
-        Render((FrameworkElement)details.Content, folder, "details");
-        details.Close();
-        if (file != null)
-        {
-            using var loop = new MonitorLoop(() => db, () => new Preferences(), _ => { }, _ => { });
-            var f = loop.Inspect(file);
-            Check(f.Scan?.Result != null && f.Preview != null, "file read");
-            w.Preview.Source = f.Preview; w.NoPreview.Visibility = Visibility.Collapsed;
-            w.ScanDetail.Text = f.Scan?.Detail;
-            Render(root, folder, "preview");
-            var p = f.Scan?.Result!;
-            if (p is { Battle: true })
+            string tag = dark ? "-dark" : "-light";
+            (dark ? w.Dark : w.Light).IsChecked = true;
+            w.HomeTab.IsChecked = true; Render(root,folder,"history"+tag);
+            w.PlayFilter.Query.Text = "DIE IN";
+            Check(w.PlayCount.Text == "6","history search");
+            w.PlayFilter.ButtonBox.SelectedIndex = 1;
+            Check(w.PlayCount.Text == "0","search AND button filter");
+            w.PlayFilter.Reset();
+            var first = (Row)w.HistoryList.Items[0];
+            w.ShowDetails(first);
+            Render(root,folder,"detail"+tag);
+            var chart = Find<Button>(w.Details).First(b => Equals(b.Content,"성장 추이 보기"));
+            Click(chart);
+            Render(root,folder,"growth"+tag);
+            Check(w.Chart.Count == 6,"chart points");
+            w.Chart.Choose(1); Check(w.PointNumber.Text == "2회차","selected point");
+            w.TrendFilter.Query.Text = "Ventilator";
+            Check(w.Chart.Count == 1,"one-play chart");
+            w.TrendFilter.Query.Text = "no match here";
+            Check(w.Chart.Count == 0,"empty chart");
+            w.TrendFilter.Reset();
+            w.ReviewTab.IsChecked = true; w.Choices.SelectedIndex = 0;
+            Render(root,folder,"review"+tag);
+            w.GalleryTab.IsChecked = true;
+            if (bytes != null)
             {
-                var candidate = s.Save(p!, db, true, false)!;
-                var verify = new RecordWindow(db, s, s.Settings, "ui", candidate) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -13000, Top = -13000 };
-                verify.Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    verify.Side.SelectedIndex = 1;
-                    Check(verify.Rate.Text == "99.98" && verify.Breaks.Text == "0", "left column");
-                    verify.Side.SelectedIndex = 2;
-                    Check(verify.Rate.Text == "99.32" && verify.Breaks.Text == "1", "right column");
-                    Check(!verify.Save.IsEnabled, "verify match end");
-                    verify.EndCheck.IsChecked = true;
-                    verify.EndCheck.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    Check(verify.Save.IsEnabled, "ready to review selected side");
-                    verify.Save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                }));
-                Check(verify.ShowDialog() == true, "save selected");
-                var local = s.Get(p.Id)!.Play;
-                Check(local.Side == 2 && local.Judge == "HD" && local.Rate == 9932 && local.Mc == false && local.Right == null, "no opponent persisted after confirmation");
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                int Ready() => Find<Image>(w.CaptureGrid).Count(i => i.Name == "Preview" && i.Source != null);
+                while (Ready() < 6 && timer.ElapsedMilliseconds < 3000)
+                    w.Dispatcher.Invoke(() => { },DispatcherPriority.ApplicationIdle);
+                Check(Ready() >= 6,"thumbnails loaded");
             }
+            Render(root,folder,"gallery"+tag);
+            if (bytes != null)
+            {
+                w.ImageFilter.Query.Text = "Nightmare";
+                Check(w.ImageCount.Text == "캡처 2장", "gallery filter uses linked plays");
+                w.CaptureGrid.UpdateLayout();
+                var firstPhoto = Find<Button>(w.CaptureGrid).First(b => b.ContextMenu != null);
+                Click(firstPhoto);
+                Check(w.Viewer.IsVisible && w.Large.Source != null,"open gallery image");
+                Click(w.Actual);
+                Check(w.Large.Stretch == Stretch.None,"zoom to full image");
+                Click(w.Keep);
+                Check(!w.Remove.IsEnabled, "pinned image cannot be deleted");
+                Click(w.Keep);
+                Click(Find<Button>(w.Viewer).First(b => Equals(b.Content,"×")));
+                Check(!w.Viewer.IsVisible && w.Main.IsEnabled,"return from gallery image");
+                w.ImageFilter.Reset();
+            }
+            w.SettingsTab.IsChecked = true;
+            Render(root,folder,"settings"+tag);
         }
-        var hud = new Overlay { Jackets = s.Jackets };
-        var history = s.Recent(0, session: w.SessionId);
-        hud.Populate(history[0] with { Status = States.Posted });
-        Open(hud);
-        Render((FrameworkElement)hud.Content, folder, "hud");
-        if (jackets != null) Check(hud.Cover.Source != null, "HUD jacket");
-        hud.Populate(history[0] with { Status = States.Review, Note = "본인 열과 최종 기록 확인" });
-        Render((FrameworkElement)hud.Content, folder, "hud-review");
-        hud.Populate(null, "인식 실패");
-        Render((FrameworkElement)hud.Content, folder, "hud-fail"); hud.Close();
-        w.HomeTab.IsChecked = true; w.Width = 940; w.Height = 590;
-        Render(root, folder, "small");
-        w.Close(); app.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-        Console.WriteLine(folder);
-        Console.WriteLine("PASS UI");
+        w.PinSwitch.IsChecked = false;
+        Check(s.Settings.ReadProfile && w.PlayerName.Text == "닉네임 미확인","reconfirm after unpinning");
+        w.Width = 960; w.Height = 600;
+        w.HomeTab.IsChecked = true;
+        Render(root,folder,"compact");
+        w.ReviewTab.IsChecked = true;
+        Check(w.ConfirmLocal.IsEnabled,"review selection");
+        Click(w.ConfirmLocal);
+        Check(s.Counts(7) == (13,0,0) && fake.Posts == 0,"review correction remains local");
+        var overlay = new Overlay { Jackets = s.Jackets };
+        overlay.Populate(s.Get(samples[^1].Id)!,"PlayerOne");
+        Open(overlay);
+        Render((FrameworkElement)overlay.Content,folder,"overlay");
+        overlay.Close(); w.Close();
+        w.Dispatcher.Invoke(() => { },DispatcherPriority.ApplicationIdle);
+        Console.WriteLine("PASS UI " + folder);
     }
+    static IEnumerable<T> Find<T>(DependencyObject parent) where T:FrameworkElement
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); ++i)
+        {
+            var child = VisualTreeHelper.GetChild(parent,i);
+            if (child is T t) yield return t;
+            foreach (var nested in Find<T>(child)) yield return nested;
+        }
+    }
+    static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 }
