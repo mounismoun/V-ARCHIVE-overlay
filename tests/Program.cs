@@ -10,6 +10,7 @@ internal static partial class Program
     {
         Cv2.SetNumThreads(2);
         if(args.Length==0){Core();return 0;}
+        if(args[0]=="--ui"){UI(args.ElementAtOrDefault(1));return 0;}
         if(args[0]=="--public")
         {
             using var api=new Archive.Api();

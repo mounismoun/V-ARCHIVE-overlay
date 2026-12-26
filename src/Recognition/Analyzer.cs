@@ -166,6 +166,9 @@ internal sealed class Analyzer : IDisposable
         {
             reads.Add(Ko.Read(crop));
             reads.Add(En.Read(crop));
+            using var soft=TrimInk(line,158,Math.Max(2,line.Height/6),true);
+            reads.Add(En.Read(soft));
+            reads.Add(Ko.Read(soft));
             matches.AddRange(reads.Skip(2).Select(Match));
         }
         var candidates=Enumerable.Range(0,reads.Count).Where(i=>matches[i].Song!=null && reads[i].Confidence>.42)

@@ -103,11 +103,17 @@ internal static class LayoutFinder
         }
         int g=gear!=0?gear:LocateGear(small);
         // Freestyle selection has a bright cyan highlight on the right, jacket and difficulty tabs on the left.
-        var game=new Layout(Screen.Select,new(0,0,img.Width,img.Height),0);
-        using var stripe=new Mat(saturated,new Rect(0,small.Height*15/100,small.Width/3,small.Height*7/100));
-        if (Cv2.CountNonZero(stripe)>stripe.Total()*.12 && White(img,game.Field(95,224,85,88))>.055
-            &&White(img,game.Field(100,34,75,94))<.08) return game;
-        return game with { Kind=Screen.Other,Gear=g };
+        if(img.Width>=img.Height)
+        foreach(var game in Frames(img))
+        {
+            if(White(img,game.Field(95,224,85,88,true))<=.055||White(img,game.Field(100,34,75,94,true))>=.08)continue;
+            using var stripe=new Mat(img,game.Field(80,217,740,86,true));
+            using var vivid=stripe.CvtColor(ColorConversionCodes.BGR2HSV);
+            using var mask=new Mat();
+            Cv2.InRange(vivid,new Scalar(0,107,122),new Scalar(180,255,255),mask);
+            if(Cv2.CountNonZero(mask)>stripe.Total()*.15)return game with{Kind=Screen.Select};
+        }
+        return new Layout(Screen.Other,new Rect(0,0,img.Width,img.Height),g);
     }
     static bool HasChip(Mat img,Rect r,bool red)
     {
