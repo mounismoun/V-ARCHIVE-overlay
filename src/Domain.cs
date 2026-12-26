@@ -1,0 +1,147 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Globalization;
+namespace VTrack;
+
+internal static class Format
+{
+    public static readonly int[] Buttons = [4,5,6,8];
+    public static readonly string[] Patterns = ["NM","HD","MX","SC"];
+    public static readonly string[] Judges = ["NM","HD","MX"];
+    public static string Judge(string? j) => j switch { "NM" => "일반", "HD" => "하드", "MX" => "맥스", _ => "판정 미확인" };
+    public static string Rate(int? v) => v.HasValue ? (v/100m)?.ToString("F2",CultureInfo.InvariantCulture)+"%" : "—";
+    public static string Delta(int? v) => v.HasValue ? (v/100m)?.ToString("+0.00;-0.00;0.00",CultureInfo.InvariantCulture)+"%p" : "—";
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull };
+    public static string Encode<T>(T value) => JsonSerializer.Serialize(value,Json);
+    public static T Decode<T>(string json) => JsonSerializer.Deserialize<T>(json,Json) ?? throw new InvalidDataException("빈 데이터입니다.");
+}
+
+internal record Chart(int Level, string? FloorName);
+internal record Song(int Title, string Name, string Composer, string DlcCode, Dictionary<string,Dictionary<string,Chart>> Patterns)
+{
+    [JsonIgnore] public string Display => $"{Name}  ·  {Composer}  [{DlcCode}]";
+    public Chart? ChartAt(int? button, string? pattern) => Patterns.GetValueOrDefault($"{button}B")?.GetValueOrDefault(pattern??"");
+    public override string ToString()=>Display;
+}
+
+internal sealed class Catalog
+{
+    public readonly Song[] Songs;
+    private readonly Dictionary<int,Song> ids;
+    private readonly Dictionary<string,Song[]> names;
+    public static string Bundled => Path.Combine(AppContext.BaseDirectory,"Data","songs.json");
+    public static Catalog Load(string? file=null) => new(Format.Decode<Song[]>(File.ReadAllText(file??Bundled)));
+    public Catalog(IEnumerable<Song> songs)
+    {
+        Songs=songs.OrderBy(s=>s.Name,StringComparer.OrdinalIgnoreCase).ToArray();
+        ids=Songs.ToDictionary(s=>s.Title);
+        names=Songs.GroupBy(s=>Key(s.Name)).ToDictionary(g=>g.Key,g=>g.ToArray());
+    }
+    public Song? Get(int? id) => id.HasValue?ids.GetValueOrDefault(id.Value):null;
+    public static string Key(string value)=>new(value.Normalize(NormalizationForm.FormKC).ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
+    public bool Ambiguous(Song song)=>names[Key(song.Name)].Length>1;
+    public IEnumerable<Song> Search(string query)
+    {
+        string key=Key(query);
+        return Songs.Where(s=>Key(s.Name).Contains(key) || Key(s.Composer).Contains(key) || s.Title.ToString()==query)
+                    .OrderByDescending(s=>Key(s.Name)==key).ThenByDescending(s=>Key(s.Name).StartsWith(key));
+    }
+
+    // Fuzzy candidates are useful for review, but only an unambiguous exact match can be trusted.
+    public (Song? Song,bool Exact) Resolve(string name, string composer="")
+    {
+        var key=Key(name);
+        if (key.Length==0) return (null,false);
+        if (names.TryGetValue(key,out var exact))
+        {
+            if(exact.Length==1) return (exact[0],true);
+            var filtered=exact.Where(s=>Key(s.Composer)==Key(composer)).ToArray();
+            return filtered.Length==1?(filtered[0],true):(null,false);
+        }
+        if(key.Length<4 || key.Length>110) return (null,false);
+        var max=Math.Max(1,key.Length/4);
+        var possible=names.Where(p=>p.Value.Length==1 && Math.Abs(p.Key.Length-key.Length)<=max)
+            .Select(p=>(Song:p.Value[0],Diff:Distance(key,p.Key))).Where(p=>p.Diff<=max)
+            .OrderBy(p=>p.Diff).Take(2).ToArray();
+        return possible.Length==0 || (possible.Length>1&&possible[0].Diff==possible[1].Diff)
+            ?(null,false):(possible[0].Song,false);
+    }
+    private static int Distance(string a,string b)
+    {
+        Span<int> v=stackalloc int[b.Length+1];
+        for(int i=0;i<v.Length;i++)v[i]=i;
+        for(int i=1;i<=a.Length;i++)
+        {
+            int prev=v[0];v[0]=i;
+            for(int j=1;j<=b.Length;j++)
+            {
+                int tmp=v[j];v[j]=Math.Min(prev+(a[i-1]==b[j-1]?0:1),1+Math.Min(tmp,v[j-1]));prev=tmp;
+            }
+        }
+        return v[^1];
+    }
+}
+internal record Preferences
+{
+    public string Nick {get;init;}="";
+    public int? UserNo {get;init;}
+    public string GameNick {get;init;}="";
+    public int Gear {get;init;}
+    public int Side {get;init;}
+    public bool AutoUpload {get;init;}
+    public bool AutoStart {get;init;}=true;
+    public bool ShowOverlay {get;init;}=true;
+    public bool KeepReviewImage {get;init;}
+    public int Corner {get;init;}=1;
+    public int Scale {get;init;}=100;
+    public int Opacity {get;init;}=92;
+    public int[] Buttons {get;init;}=[4,5,6,8];
+    [JsonIgnore] public int Profile=>UserNo??0;
+}
+internal record SideResult(string Nick,int? Rate,int? Breaks);
+internal record Play
+{
+    public string Id {get;init;}=Guid.NewGuid().ToString("N");
+    public long At {get;init;}=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    public int Profile {get;init;}
+    public string Session {get;init;}="";
+    public int? Title {get;init;}
+    public string Name {get;init;}="";
+    public int? Button {get;init;}
+    public string? Pattern {get;init;}
+    public string? Judge {get;init;}
+    public int? Rate {get;init;}
+    public int? Breaks {get;init;}
+    public bool? Mc {get;init;}
+    public int? Raw {get;init;}
+    public int Gear {get;init;}
+    public int Side {get;init;}
+    public int? Round {get;init;}
+    public string? MatchId {get;init;}
+    public SideResult? Left {get;init;}
+    public SideResult? Right {get;init;}
+    public bool Ended {get;init;}
+    public bool Trusted {get;init;}
+    public string Reason {get;init;}="";
+    public string Source {get;init;}="live";
+    public string? SourceId {get;init;}
+    public int? Prior {get;init;}
+    public bool? PriorMc {get;init;}
+    public bool RemoteBasis {get;init;}
+    public bool Reviewed {get;init;}
+    public string? Preview {get;init;}
+    [JsonIgnore] public bool Battle => Round.HasValue || Left!=null || Right!=null;
+    [JsonIgnore] public string Mode => Battle?$"대전 R{Round}":"프리스타일";
+    [JsonIgnore] public string ChartLabel => $"{Button?.ToString()??"?"}B  {Pattern??"?"}  ·  {Format.Judge(Judge)}";
+    [JsonIgnore] public string Combo => Rate==10000&&Mc==true?"PERFECT PLAY":Mc==true?"MAX COMBO":Breaks.HasValue?$"BREAK {Breaks}":Mc==false?"CLEAR":"미확인";
+    [JsonIgnore] public bool Improved => Rate!=null && (Prior==null || Rate>Prior || Mc==true&&PriorMc==false);
+    [JsonIgnore] public string Change => Rate==null?"—":Prior==null?"첫 기록":Rate>Prior?Format.Delta(Rate-Prior):Mc==true&&PriorMc==false?"첫 MC":Format.Delta(Rate-Prior);
+    [JsonIgnore] public string Fingerprint => $"{Title}/{Button}/{Pattern}/{Judge}/{Rate}/{Mc}/{Breaks}/{Round}/{Side}/{Raw}";
+    public bool Complete(Catalog db)=>Ended&&(!Battle||Side is 1 or 2 && Round is >=1 and <=9)
+        &&db.Get(Title)?.ChartAt(Button,Pattern)!=null && Format.Buttons.Contains(Button??0)
+        &&Format.Patterns.Contains(Pattern)&&Format.Judges.Contains(Judge)&&Rate is >=0 and <=10000 &&Mc.HasValue
+        && (Rate!=10000||Mc==true) && !(Mc==true && Breaks>0) && Breaks is not <0;
+}
+internal record Best(int Rate,bool Mc);
+internal record LedgerRow(Play Play,string Status,string Note, int Attempts=0);
