@@ -168,7 +168,7 @@
         </Expander>
         <TextBlock Text="동기화할 버튼" Style="{StaticResource Field}"/>
         <StackPanel Orientation="Horizontal">
-         <CheckBox Name="B4" Content="4B"/><CheckBox Name="B5" Content="5B"/><CheckBox Name="B6" Content="6B"/><CheckBox Name="B8" Content="8B"/>
+         <CheckBox Name="B4" Content="4B" Click="ButtonFilterChanged"/><CheckBox Name="B5" Content="5B" Click="ButtonFilterChanged"/><CheckBox Name="B6" Content="6B" Click="ButtonFilterChanged"/><CheckBox Name="B8" Content="8B" Click="ButtonFilterChanged"/>
         </StackPanel>
         <UniformGrid Rows="1" Margin="0,14,0,0">
          <Button Content="조회 계정 연결" Name="Connect" Click="ConnectClick" Style="{StaticResource Action}" Margin="0,0,6,0"/>
@@ -179,7 +179,7 @@
         <TextBlock Name="CredInfo" Style="{StaticResource Field}"/>
         <Button Name="AccountFile" Content="account.txt 연결" Click="AuthClick" Margin="0,4,0,9"/>
         <CheckBox Content="신규 기록과 갱신 기록 자동 업로드" Name="Auto" Click="AutoClick"/>
-        <TextBlock Text="자동 전송은 연속 판독과 서버 비교를 통과한 일반 판정에만 적용합니다. 직접 입력·수정한 기록은 상세 화면에서 따로 전송합니다." Style="{StaticResource Hint}" Margin="0,6,0,0" LineHeight="21"/>
+        <TextBlock Text="자동 전송은 선택한 버튼의 프리스타일 일반 판정 중 연속 판독과 서버 비교를 통과한 기록에만 적용합니다. 대전·직접 입력·수정한 기록은 상세 화면에서 따로 전송합니다." Style="{StaticResource Hint}" Margin="0,6,0,0" LineHeight="21"/>
        </StackPanel>
       </Border>
       <Border Style="{StaticResource Card}" Margin="0,16,0,0">

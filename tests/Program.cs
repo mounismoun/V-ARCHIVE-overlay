@@ -9,73 +9,109 @@ internal static partial class Program
     static int Main(string[] args)
     {
         Cv2.SetNumThreads(2);
-        if(args.Length==0){Core();return 0;}
-        if(args[0]=="--ui"){UI(args.ElementAtOrDefault(1));return 0;}
-        if(args[0]=="--public")
+        if (args.Length == 0) { Core(); return 0; }
+        if (args[0] == "--playback") return PlaybackProbe.Run(args[1], args[2]);
+        if (args[0] == "--gear") return GearCases(args[1], args[2]);
+        if (args[0] == "--ui") { UI(args.ElementAtOrDefault(1)); return 0; }
+        if (args[0] == "--public")
         {
-            using var api=new Archive.Api();
-            var songs=api.Songs(default).GetAwaiter().GetResult().Songs;
-            var batch=api.Get("DEV",6,default,1,0).GetAwaiter().GetResult();
+            using var api = new Archive.Api();
+            var songs = api.Songs(default).GetAwaiter().GetResult().Songs;
+            var batch = api.Get("DEV", 6, default, 1, 0).GetAwaiter().GetResult();
             Console.WriteLine($"GET OK {songs.Songs.Length} songs, user {batch.UserNo}, records {batch.Count}");
             return 0;
         }
-        if(args.FirstOrDefault()=="--window")return WindowProbe.Run(args.ElementAtOrDefault(1));
-        using var engine=new Analyzer();
-        var db=Catalog.Load();
-        if(args[0]=="--cases")return Cases(engine,db,args[1],args.Skip(2).ToArray());
-        foreach(string file in args)
+        if (args.FirstOrDefault() == "--window") return WindowProbe.Run(args.ElementAtOrDefault(1));
+        using var engine = new Analyzer();
+        var db = Catalog.Load();
+        if (args[0] == "--cases") return Cases(engine, db, args[1], args.Skip(2).ToArray());
+        foreach (string file in args)
         {
-            using var img=Cv2.ImRead(file);
-            if(img.Empty())throw new InvalidDataException("Empty image");
-            var a=engine.Read(img,db,new());
+            using var img = Cv2.ImRead(file);
+            if (img.Empty()) throw new InvalidDataException("Empty image");
+            var a = engine.Read(img, db, new());
             Console.WriteLine($"{Path.GetFileName(file)} · {a.Layout.Label} · {a.Detail} · {a.Result?.Reason}");
         }
         return 0;
     }
-    // Local-only regression manifest, pipe separated. Never bundle real screenshots or names.
-    static int Cases(Analyzer engine,Catalog db,string data,string[] sizes)
+    // Shift an in-play frame with a centered lane and pair it with a cropped ROUND panel in memory.
+    static int GearCases(string gameplay, string panel)
     {
-        int errors=0;
-        foreach(var size in sizes.Length>0?sizes:new[]{"original"})
+        using var game = Cv2.ImRead(gameplay);
+        using var board = Cv2.ImRead(panel);
+        using var engine = new Analyzer();
+        var db = Catalog.Load();
+        int errors = 0;
+        foreach (int height in new[] { 720, 1080, 1440 })
         {
-            int count=0,trusted=0,bad=0;
-            var watch=Stopwatch.StartNew();
-            foreach(var row in File.ReadLines(data))
+            int w = height * 16 / 9;
+            using var background = game.Resize(new Size(w, height));
+            using var score = board.Resize(new Size(height * 228 / 720, height * 407 / 720));
+            for (int gear = 1; gear <= 3; gear++)
             {
-                var fields=row.Split('|');count++;
-                using var src=Cv2.ImRead(fields[0]);
-                using var mat=new Mat();
-                if(size=="original")src.CopyTo(mat);
+                int offset = (gear - 2) * w * 28 / 100;
+                using var stage = new Mat(background.Size(), background.Type(), Scalar.Black);
+                using var src = new Mat(background, new Rect(Math.Max(-offset, 0), 0, w - Math.Abs(offset), height));
+                using var dst = new Mat(stage, new Rect(Math.Max(offset, 0), 0, src.Width, height));
+                src.CopyTo(dst);
+                int actual = LayoutFinder.Find(stage).Gear;
+                int x = (gear == 2 ? w / 6 : w / 2) - score.Width / 2;
+                using var target = new Mat(stage, new Rect(x, (height - score.Height) / 2, score.Width, score.Height));
+                score.CopyTo(target);
+                var read = engine.Read(stage, db, new());
+                bool ok = actual == gear && read.Layout.Gear == gear && read.Result?.Judge == "HD"
+                    && read.Result.Left?.Rate == 9998 && read.Result.Right?.Rate == 9932;
+                if (!ok) errors++;
+                Console.WriteLine($"{height}p expected={gear} lane={actual} withBoard={read.Layout.Gear} judge={read.Result?.Judge} ok={ok}");
+            }
+        }
+        return errors == 0 ? 0 : 1;
+    }
+
+    // Local-only regression manifest, pipe separated. Never bundle real screenshots or names.
+    static int Cases(Analyzer engine, Catalog db, string data, string[] sizes)
+    {
+        int errors = 0;
+        foreach (var size in sizes.Length > 0 ? sizes : new[] { "original" })
+        {
+            int count = 0, trusted = 0, bad = 0;
+            var watch = Stopwatch.StartNew();
+            foreach (var row in File.ReadLines(data))
+            {
+                var fields = row.Split('|'); count++;
+                using var src = Cv2.ImRead(fields[0]);
+                using var mat = new Mat();
+                if (size == "original") src.CopyTo(mat);
                 else
                 {
-                    int[] dim=size.Split('x').Select(int.Parse).ToArray();
-                    mat.Create(dim[1],dim[0],src.Type());
+                    int[] dim = size.Split('x').Select(int.Parse).ToArray();
+                    mat.Create(dim[1], dim[0], src.Type());
                     mat.SetTo(Scalar.Black);
-                    double ratio=Math.Min((double)dim[0]/src.Width,(double)dim[1]/src.Height);
-                    int width=(int)Math.Round(src.Width*ratio), height=(int)Math.Round(src.Height*ratio);
-                    int x=(dim[0]-width)/2;
-                    if(fields[1]=="Round")
+                    double ratio = Math.Min((double)dim[0] / src.Width, (double)dim[1] / src.Height);
+                    int width = (int)Math.Round(src.Width * ratio), height = (int)Math.Round(src.Height * ratio);
+                    int x = (dim[0] - width) / 2;
+                    if (fields[1] == "Round")
                     {
-                        width=(int)(width*.65);height=(int)(height*.65);
-                        x=dim.Length>2?dim[2]:(dim[0]-width)/2;
+                        width = (int)(width * .65); height = (int)(height * .65);
+                        x = dim.Length > 2 ? dim[2] : (dim[0] - width) / 2;
                     }
-                    using var box=new Mat(mat,new Rect(x,(dim[1]-height)/2,width,height));
-                    Cv2.Resize(src,box,box.Size(),0,0,InterpolationFlags.Area);
+                    using var box = new Mat(mat, new Rect(x, (dim[1] - height) / 2, width, height));
+                    Cv2.Resize(src, box, box.Size(), 0, 0, InterpolationFlags.Area);
                 }
-                var result=engine.Read(mat,db,new());
-                var p=result.Result;
-                string actual=result.Layout.Kind.ToString();
-                if(p?.Battle==true)actual+=$"|{p.Round}|{p.Name}|{p.Button}|{p.Pattern}|{p.Judge}|{p.Left?.Rate}|{p.Right?.Rate}|{p.Left?.Breaks}|{p.Right?.Breaks}";
-                else if(p!=null)actual+=$"|{p.Name}|{p.Button}|{p.Pattern}|{p.Rate}|{p.Breaks}|{p.Mc}";
-                if(p?.Trusted==true)trusted++;
-                if(actual!=string.Join("|",fields.Skip(1))||p is {Battle:false,Trusted:false})
+                var result = engine.Read(mat, db, new());
+                var p = result.Result;
+                string actual = result.Layout.Kind.ToString();
+                if (p?.Battle == true) actual += $"|{p.Round}|{p.Name}|{p.Button}|{p.Pattern}|{p.Judge}|{p.Left?.Rate}|{p.Right?.Rate}|{p.Left?.Breaks}|{p.Right?.Breaks}";
+                else if (p != null) actual += $"|{p.Name}|{p.Button}|{p.Pattern}|{p.Rate}|{p.Breaks}|{p.Mc}";
+                if (p?.Trusted == true) trusted++;
+                if (actual != string.Join("|", fields.Skip(1)) || p is { Battle: false, Trusted: false })
                 {
                     Console.WriteLine($"case {count} {actual} {p?.Reason}");
-                    errors++;bad++;
+                    errors++; bad++;
                 }
             }
             Console.WriteLine($"{size} tested={count} auto={trusted} failed={bad} {watch.Elapsed.TotalSeconds:F2}s");
         }
-        return errors==0?0:1;
+        return errors == 0 ? 0 : 1;
     }
 }

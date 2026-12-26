@@ -6,286 +6,336 @@ internal record Region(string Name, Rect Bounds);
 internal record Analysis(Layout Layout, Play? Result, IReadOnlyList<Region> Regions, string Detail);
 internal sealed class Analyzer : IDisposable
 {
-    private readonly Lazy<LineReader> english=new(()=>new("en"));
-    private readonly Lazy<LineReader> korean=new(()=>new("korean"));
-    private LineReader En=>english.Value;
-    private LineReader Ko=>korean.Value;
+    private readonly Lazy<LineReader> english = new(() => new("en"));
+    private readonly Lazy<LineReader> korean = new(() => new("korean"));
+    private LineReader En => english.Value;
+    private LineReader Ko => korean.Value;
     public void Dispose()
     {
-        if(english.IsValueCreated) En.Dispose();
-        if(korean.IsValueCreated) Ko.Dispose();
+        if (english.IsValueCreated) En.Dispose();
+        if (korean.IsValueCreated) Ko.Dispose();
     }
-    public Analysis Read(Mat bgr,Catalog catalog,Preferences prefs,Layout? found=null)
+    public Analysis Read(Mat bgr, Catalog catalog, Preferences prefs, Layout? found = null)
     {
-        Layout layout=found??LayoutFinder.Find(bgr,prefs.Gear);
-        List<Region> boxes=[];
-        if(layout.Kind is not (Screen.Freestyle or Screen.Round)) return new Analysis(layout,null,boxes,layout.Label);
-        Mat Field(string label,int x,int y,int w,int h,bool side=false)
+        Layout layout = found ?? LayoutFinder.Find(bgr, prefs.Gear);
+        List<Region> boxes = [];
+        if (layout.Kind is not (Screen.Freestyle or Screen.Round)) return new Analysis(layout, null, boxes, layout.Label);
+        Mat Field(string label, int x, int y, int w, int h, bool side = false)
         {
-            var rect=layout.Field(x,y,w,h,side);
-            if(!LayoutFinder.Inside(bgr,rect)) throw new InvalidDataException("화면 일부가 잘렸습니다.");
-            boxes.Add(new Region(label,rect));
-            return new Mat(bgr,rect);
+            var rect = layout.Field(x, y, w, h, side);
+            if (!LayoutFinder.Inside(bgr, rect)) throw new InvalidDataException("화면 일부가 잘렸습니다.");
+            boxes.Add(new Region(label, rect));
+            return new Mat(bgr, rect);
         }
-        if(layout.Kind==Screen.Round)
+        if (layout.Kind == Screen.Round)
         {
-            using var header=Field("ROUND",4,3,220,31);
-            using var title=Field("SONG",52,36,167,17);
-            using var composer=Field("ARTIST",52,52,162,14);
-            using var keys=Field("KEY",6,86,23,16);
-            using var level=Field("PATTERN",162,86,57,16);
-            using var judge=Field("JUDGE",64,287,100,16);
-            using var name1=Field("P1",9,307,94,22);
-            using var name2=Field("P2",120,307,98,22);
-            using var rate1=Field("RATE 1",23,340,62,20);
-            using var rate2=Field("RATE 2",147,340,63,20);
-            using var break1=Field("BRK 1",38,373,29,22);
-            using var break2=Field("BRK 2",161,373,26,22);
-            var round=Ko.Read(header);
-            var roundMatch=Regex.Match(Catalog.Key(round.Text),@"^R?OUND([1-9])$");
-            int? n=roundMatch.Success?int.Parse(roundMatch.Groups[1].Value):null;
-            var j1=En.Read(judge);
-            var j2=Ko.Read(judge);
-            var j=JudgeOf(j1,j2);
-            var song=FindSong(title,composer,catalog);
-            var (button,buttonOk)=Button(keys);
-            var (pattern,patternOk)=Pattern(level);
-            var left=new SideResult(Nickname(name1,prefs.GameNick),Rate(rate1).Value,Number(break1,4));
-            var right=new SideResult(Nickname(name2,prefs.GameNick),Rate(rate2).Value,Number(break2,4));
-            int side=SelectSide(prefs,left.Nick,right.Nick);
-            var own=side==1?left:side==2?right:null;
-            var play=new Play{Profile=prefs.Profile, Name=song.Song?.Name??song.Label, Title=song.Song?.Title,
-                Button=button,Pattern=pattern,Judge=j,Round=n,Left=left,Right=right,Side=side,Gear=layout.Gear,
-                Rate=own?.Rate,Breaks=own?.Breaks,Mc=own?.Breaks>0?false:null,Ended=false,
-                Reason="대전 종료와 본인 기록을 확인해 주세요."};
-            return new(layout,play,boxes,$"{round.Text} · {song.Label} · {j1.Text} / {j2.Text} · {left.Nick} {Format.Rate(left.Rate)} / {right.Nick} {Format.Rate(right.Rate)}");
+            using var header = Field("ROUND", 4, 3, 220, 31);
+            using var title = Field("SONG", 52, 36, 167, 17);
+            using var composer = Field("ARTIST", 52, 52, 162, 14);
+            using var keys = Field("KEY", 6, 86, 23, 16);
+            using var level = Field("PATTERN", 162, 86, 57, 16);
+            using var judge = Field("JUDGE", 64, 287, 100, 16);
+            using var name1 = Field("P1", 9, 307, 94, 22);
+            using var name2 = Field("P2", 120, 307, 98, 22);
+            using var rate1 = Field("RATE 1", 23, 340, 62, 20);
+            using var rate2 = Field("RATE 2", 147, 340, 63, 20);
+            using var break1 = Field("BRK 1", 38, 373, 29, 22);
+            using var break2 = Field("BRK 2", 161, 373, 26, 22);
+            var round = Ko.Read(header);
+            var roundMatch = Regex.Match(Catalog.Key(round.Text), @"^R?OUND([1-9])$");
+            int? n = roundMatch.Success ? int.Parse(roundMatch.Groups[1].Value) : null;
+            var j1 = En.Read(judge);
+            var j2 = Ko.Read(judge);
+            var j = JudgeOf(j1, j2);
+            // A blank badge is only a normal-judge suggestion on this specific verified ROUND layout.
+            // A match with no positively read badge can never auto-upload.
+            var gap = Cv2.Mean(judge);
+            bool clearGap = n.HasValue && LayoutFinder.White(bgr, layout.Field(85, 160, 59, 18)) > .42 &&
+                gap.Val0 < 16 && gap.Val1 < 16 && gap.Val2 < 16;
+            if (j == null && clearGap) j = "NM";
+            var song = FindSong(title, composer, catalog);
+            var (button, buttonOk) = Button(keys);
+            var (pattern, patternOk) = Pattern(level);
+            var left = new SideResult(Nickname(name1, prefs.GameNick), Rate(rate1).Value, Number(break1, 4));
+            var right = new SideResult(Nickname(name2, prefs.GameNick), Rate(rate2).Value, Number(break2, 4));
+            int side = SelectSide(prefs, left.Nick, right.Nick);
+            var own = side == 1 ? left : side == 2 ? right : null;
+            bool end = RoundEnd.HasFinishMark(bgr, layout, boxes);
+            var reason = string.Join(" · ", new[]{
+                !end?"라운드 종료":null,side==0?"본인 열":null,own?.Breaks is not >0?"MC":null,
+                j==null||clearGap?"판정":null,!song.Certain||!buttonOk||!patternOk?"채보":null
+            }.Where(t => t != null));
+            if (reason.Length == 0) reason = "대전 최종 기록";
+            var play = new Play
+            {
+                Profile = prefs.Profile,
+                Name = song.Song?.Name ?? song.Label,
+                Title = song.Song?.Title,
+                Button = button,
+                Pattern = pattern,
+                Judge = j,
+                Round = n,
+                Left = left,
+                Right = right,
+                Side = side,
+                Gear = layout.Gear,
+                Rate = own?.Rate,
+                Breaks = own?.Breaks,
+                Mc = own?.Breaks > 0 ? false : null,
+                Ended = end,
+                Reason = reason + " 확인 필요"
+            };
+            return new(layout, play, boxes, $"{round.Text} · {song.Label} {play.ChartLabel} · {j1.Text} / {j2.Text} · {left.Nick} {Format.Rate(left.Rate)} / {right.Nick} {Format.Rate(right.Rate)}");
         }
         else
         {
-            using var title=Field("SONG",1031,16,755,49);
-            using var composer=Field("ARTIST",1030,63,725,34);
-            using var keys=Field("KEY",100,34,75,94,true);
-            using var patternBox=Field("PATTERN",940,109,131,35);
-            using var rateBox=Field("RATE",1176,806,207,47);
-            using var rawBox=Field("SCORE",1032,945,498,124);
-            using var breakBox=Field("BREAK",1438,229,119,46);
-            using var badge=Field("MC",1340,632,132,154);
-            var song=FindSong(title,composer,catalog);
-            var (button,buttonOk)=Button(keys);
-            var (pattern,patternOk)=Pattern(patternBox);
-            var acc=Rate(rateBox);
-            var raw=RawScore(rawBox,acc.Value);
-            var breaks=RedNumber(breakBox);
-            var (mc,badgeOk)=Badge(badge,breaks,acc.Value);
-            var reasons=new List<string>();
-            if (song.Song==null || !song.Certain)reasons.Add("곡명");
-            if(!buttonOk)reasons.Add("버튼");
-            if(!patternOk)reasons.Add("난이도");
-            var chart=song.Song?.ChartAt(button,pattern);
-            if(chart==null)reasons.Add("채보");
-            else if(pattern=="SC")
+            using var title = Field("SONG", 1031, 16, 755, 49);
+            using var composer = Field("ARTIST", 1030, 63, 725, 34);
+            using var keys = Field("KEY", 100, 34, 75, 94, true);
+            using var patternBox = Field("PATTERN", 940, 109, 131, 35);
+            using var rateBox = Field("RATE", 1176, 806, 207, 47);
+            using var rawBox = Field("SCORE", 1032, 945, 498, 124);
+            using var breakBox = Field("BREAK", 1438, 229, 119, 46);
+            using var badge = Field("MC", 1340, 632, 132, 154);
+            var song = FindSong(title, composer, catalog);
+            var (button, buttonOk) = Button(keys);
+            var (pattern, patternOk) = Pattern(patternBox);
+            using var stars = Field("LEVEL", 1083, 111, 540, 32);
+            var level = CountStars(stars);
+            if (pattern == null && level > 0 && song.Song?.Patterns.GetValueOrDefault($"{button}B") is { } charts)
             {
-                using var stars=Field("LEVEL",1083,111,540,32);
-                if(CountStars(stars)!=chart.Level)reasons.Add("레벨");
+                var possible = charts.Where(item => item.Value.Level == level).ToArray();
+                if (possible.Length == 1) pattern = possible[0].Key;
             }
-            if(acc.Value==null || !acc.Certain || raw==null || raw.Value/100!=acc.Value)reasons.Add("정확도·원점수");
-            if(mc==null || !badgeOk)reasons.Add("콤보·BREAK");
-            var play=new Play
+            var acc = Rate(rateBox);
+            var raw = RawScore(rawBox, acc.Value);
+            var breaks = RedNumber(breakBox);
+            var (mc, badgeOk) = Badge(badge, breaks, acc.Value);
+            var reasons = new List<string>();
+            if (song.Song == null || !song.Certain) reasons.Add("곡명");
+            if (!buttonOk) reasons.Add("버튼");
+            if (!patternOk) reasons.Add("난이도");
+            var chart = song.Song?.ChartAt(button, pattern);
+            if (chart == null) reasons.Add("채보");
+            else if (level != chart.Level) reasons.Add("레벨");
+            if (acc.Value == null || !acc.Certain || raw == null || raw.Value / 100 != acc.Value) reasons.Add("정확도·원점수");
+            if (mc == null || !badgeOk) reasons.Add("콤보·BREAK");
+            var play = new Play
             {
-                Profile=prefs.Profile, Name=song.Song?.Name??song.Label,Title=song.Song?.Title,
-                Button=button,Pattern=pattern,Judge="NM",Rate=acc.Value,Raw=raw,Breaks=breaks,Mc=mc,Ended=true,
-                Gear=layout.Gear, Trusted=reasons.Count==0,Reason=reasons.Count==0?"":string.Join(", ",reasons)+" 확인 필요"
+                Profile = prefs.Profile,
+                Name = song.Song?.Name ?? song.Label,
+                Title = song.Song?.Title,
+                Button = button,
+                Pattern = pattern,
+                Judge = "NM",
+                Rate = acc.Value,
+                Raw = raw,
+                Breaks = breaks,
+                Mc = mc,
+                Ended = true,
+                Gear = layout.Gear,
+                Trusted = reasons.Count == 0,
+                Reason = reasons.Count == 0 ? "" : string.Join(", ", reasons) + " 확인 필요"
             };
-            return new(layout,play,boxes,$"{song.Label} · {play.ChartLabel} · {Format.Rate(play.Rate)} · {raw} · {play.Combo}");
+            return new(layout, play, boxes, $"{song.Label} · {play.ChartLabel} · {Format.Rate(play.Rate)} · {raw} · {play.Combo}");
         }
     }
 
-    internal static string? JudgeOf(Reading a,Reading b)
+    internal static string? JudgeOf(Reading a, Reading b)
     {
-        static string? Parse(Reading r)=>r.Confidence<.70?null:Catalog.Key(r.Text) switch
+        static string? Parse(Reading r) => r.Confidence < .70 ? null : Catalog.Key(r.Text) switch
         {
-            "HARDJUDGEMENT" or "HARDJUDGMENT"=>"HD",
-            "MAXJUDGEMENT" or "MAXJUDGMENT"=>"MX",
-            "NORMALJUDGEMENT" or "NORMALJUDGMENT"=>"NM",
-            _=>null
+            "HARDJUDGEMENT" or "HARDJUDGMENT" => "HD",
+            "MAXJUDGEMENT" or "MAXJUDGMENT" => "MX",
+            "NORMALJUDGEMENT" or "NORMALJUDGMENT" => "NM",
+            _ => null
         };
-        string? one=Parse(a), two=Parse(b);
-        if(one!=null&&two!=null&&one!=two)return null;
-        return one??two;
+        string? one = Parse(a), two = Parse(b);
+        if (one != null && two != null && one != two) return null;
+        return one ?? two;
     }
-    internal static int SelectSide(Preferences prefs,string l,string r)
+    internal static int SelectSide(Preferences prefs, string l, string r)
     {
-        static string N(string value)=>value.Trim().Normalize().ToUpperInvariant();
-        var key=N(prefs.GameNick);
-        bool left=key.Length>0&&N(l)==key, right=key.Length>0&&N(r)==key;
-        if(left&&right)return 0;
-        int matched=left?1:right?2:0;
-        if(prefs.Side is 1 or 2) return matched==0||matched==prefs.Side ? prefs.Side:0;
+        static string N(string value) => value.Trim().Normalize().ToUpperInvariant();
+        var key = N(prefs.GameNick);
+        bool left = key.Length > 0 && N(l) == key, right = key.Length > 0 && N(r) == key;
+        if (left && right) return 0;
+        int matched = left ? 1 : right ? 2 : 0;
+        if (prefs.Side is 1 or 2) return matched == 0 || matched == prefs.Side ? prefs.Side : 0;
         return matched;
     }
-    string Nickname(Mat name,string expected)
+    string Nickname(Mat name, string expected)
     {
-        using var crop=TrimInk(name,150,4);
-        var a=Ko.Read(crop);
-        if(a.Text==expected && a.Confidence>=.8)return a.Text;
-        var b=En.Read(crop);
-        if(b.Text==expected && b.Confidence>=.8)return b.Text;
-        return a.Confidence>=b.Confidence?a.Text:b.Text;
+        using var crop = TrimInk(name, 150, 4);
+        var a = Ko.Read(crop);
+        if (a.Text == expected && a.Confidence >= .8) return a.Text;
+        var b = En.Read(crop);
+        if (b.Text == expected && b.Confidence >= .8) return b.Text;
+        return a.Confidence >= b.Confidence ? a.Text : b.Text;
     }
-    static Mat TrimInk(Mat src,int threshold,int pad,bool binary=false)
+    static Mat TrimInk(Mat src, int threshold, int pad, bool binary = false)
     {
-        using var mask=new Mat();
-        Cv2.InRange(src,Scalar.All(threshold),Scalar.All(255),mask);
-        Rect box=Cv2.BoundingRect(mask);
-        if (box.Width==0) return src.Clone();
-        int l=Math.Max(0,box.Left-pad), r=Math.Min(src.Width,box.Right+pad);
-        return new Mat(binary?mask:src,new Rect(l,0,r-l,src.Height));
+        using var mask = new Mat();
+        Cv2.InRange(src, Scalar.All(threshold), Scalar.All(255), mask);
+        Rect box = Cv2.BoundingRect(mask);
+        if (box.Width == 0) return src.Clone();
+        int l = Math.Max(0, box.Left - pad), r = Math.Min(src.Width, box.Right + pad);
+        return new Mat(binary ? mask : src, new Rect(l, 0, r - l, src.Height));
     }
 
-    (Song? Song,string Label,bool Certain) FindSong(Mat line,Mat artist,Catalog db)
+    (Song? Song, string Label, bool Certain) FindSong(Mat line, Mat artist, Catalog db)
     {
-        using var mask=TrimInk(line,180,Math.Max(2,line.Height/7),true);
-        using var crop=TrimInk(line,165,Math.Max(2,line.Height/5));
-        var reads=new List<Reading>{En.Read(mask),Ko.Read(mask)};
-        string? composer=null;
-        (Song? Song,bool Exact) Match(Reading read)
+        using var mask = TrimInk(line, 180, Math.Max(2, line.Height / 7), true);
+        using var crop = TrimInk(line, 165, Math.Max(2, line.Height / 5));
+        var reads = new List<Reading> { En.Read(mask), Ko.Read(mask) };
+        string? composer = null;
+        (Song? Song, bool Exact) Match(Reading read)
         {
-            var hit=db.Resolve(read.Text);
-            if(hit.Song!=null||read.Confidence<.44)return hit;
-            if(composer==null)
+            var hit = db.Resolve(read.Text);
+            if (hit.Song != null || read.Confidence < .44) return hit;
+            if (composer == null)
             {
-                using var shortArtist=TrimInk(artist,86,4);
-                var ko=Ko.Read(shortArtist);
-                var en=En.Read(shortArtist);
-                composer=ko.Confidence>en.Confidence?ko.Text:en.Text;
+                using var shortArtist = TrimInk(artist, 86, 4);
+                var ko = Ko.Read(shortArtist);
+                var en = En.Read(shortArtist);
+                composer = ko.Confidence > en.Confidence ? ko.Text : en.Text;
             }
-            return db.Resolve(read.Text,composer);
+            return db.Resolve(read.Text, composer);
         }
-        var matches=reads.Select(Match).ToList();
-        if (!matches[0].Exact||!matches[1].Exact || line.Height<22 || reads.Any(r=>r.Confidence<.75))
+        var matches = reads.Select(Match).ToList();
+        if (!matches[0].Exact || !matches[1].Exact || line.Height < 22 || reads.Any(r => r.Confidence < .75))
         {
             reads.Add(Ko.Read(crop));
             reads.Add(En.Read(crop));
-            using var soft=TrimInk(line,158,Math.Max(2,line.Height/6),true);
+            using var soft = TrimInk(line, 158, Math.Max(2, line.Height / 6), true);
             reads.Add(En.Read(soft));
             reads.Add(Ko.Read(soft));
             matches.AddRange(reads.Skip(2).Select(Match));
         }
-        var candidates=Enumerable.Range(0,reads.Count).Where(i=>matches[i].Song!=null && reads[i].Confidence>.42)
-            .OrderByDescending(i=>matches[i].Exact).ThenByDescending(i=>reads[i].Confidence).ToList();
-        if(candidates.Count==0) return (null,reads.MaxBy(r=>r.Confidence).Text,false);
-        int best=candidates[0];
-        var song=matches[best].Song!;
-        bool unique=!candidates.Any(i=>matches[i].Exact&&matches[i].Song!.Title!=song.Title);
-        int votes=candidates.Count(i=>matches[i].Exact&&matches[i].Song!.Title==song.Title && reads[i].Confidence>=.65);
-        bool certain=unique && matches[best].Exact && reads[best].Confidence>=.80 && votes>=2;
-        return (song,reads[best].Text,certain);
+        var candidates = Enumerable.Range(0, reads.Count).Where(i => matches[i].Song != null && reads[i].Confidence > .42)
+            .OrderByDescending(i => matches[i].Exact).ThenByDescending(i => reads[i].Confidence).ToList();
+        if (candidates.Count == 0) return (null, reads.MaxBy(r => r.Confidence).Text, false);
+        int best = candidates[0];
+        var song = matches[best].Song!;
+        bool unique = !candidates.Any(i => matches[i].Exact && matches[i].Song!.Title != song.Title);
+        int votes = candidates.Count(i => matches[i].Exact && matches[i].Song!.Title == song.Title && reads[i].Confidence >= .65);
+        bool certain = unique && matches[best].Exact && reads[best].Confidence >= .80 && votes >= 2;
+        return (song, reads[best].Text, certain);
     }
 
-    (int? Value,bool Certain) Button(Mat img)
+    (int? Value, bool Certain) Button(Mat img)
     {
-        static int? Parse(Reading r)=>Regex.Match(r.Text.ToUpperInvariant(),@"^\s*([4568])\s*B?\s*$") is { Success:true } m?int.Parse(m.Groups[1].Value):null;
-        var a=En.Read(img);var b=Ko.Read(img);
-        int? n=Parse(a),k=Parse(b);
-        return (n??k,n!=null&&n==k && Math.Max(a.Confidence,b.Confidence)>.85);
+        static int? Parse(Reading r) => Regex.Match(r.Text.ToUpperInvariant(), @"^\s*([4568])\s*B?\s*$") is { Success: true } m ? int.Parse(m.Groups[1].Value) : null;
+        var a = En.Read(img); var b = Ko.Read(img);
+        int? n = Parse(a), k = Parse(b);
+        return (n ?? k, n != null && n == k && Math.Max(a.Confidence, b.Confidence) > .85);
     }
 
-    (string? Value,bool Certain) Pattern(Mat img)
+    (string? Value, bool Certain) Pattern(Mat img)
     {
-        static string? Parse(string s)=>Catalog.Key(s) switch {
-            "NORMAL" or "NM"=>"NM","HARD" or "HD"=>"HD","MAXIMUM" or "MX"=>"MX","SC"=>"SC",_=>null
+        static string? Parse(string s) => Catalog.Key(s) switch
+        {
+            "NORMAL" or "NM" => "NM",
+            "HARD" or "HD" => "HD",
+            "MAXIMUM" or "MX" => "MX",
+            "SC" => "SC",
+            _ => null
         };
-        using var hsv=new Mat();
-        Cv2.CvtColor(img,hsv,ColorConversionCodes.BGR2HSV);
-        using var pink=new Mat();
-        Cv2.InRange(hsv,new Scalar(149,105,106),new Scalar(174,255,255),pink);
-        bool isPink=Cv2.CountNonZero(pink)>img.Total()*.07;
-        int x=Math.Max(1,img.Width/22),y=Math.Max(1,img.Height/8);
-        using var line=new Mat(img,new Rect(x,y,img.Width-2*x,img.Height-2*y));
-        var a=En.Read(line);var b=Ko.Read(line);
-        string? p=Parse(a.Text),q=Parse(b.Text);
-        if(isPink && (p==null||p=="SC")&&(q==null||q=="SC"))return ("SC",p=="SC"||q=="SC");
-        if(p!=null && p==q)return (p,Math.Max(a.Confidence,b.Confidence)>.76);
-        using var saturation=hsv.ExtractChannel(1);
-        using var text=new Mat(saturation,new Rect(x,y,img.Width-2*x,img.Height-2*y));
-        var c=En.Read(text);
-        var third=Parse(c.Text);
-        return (p??q??third??(isPink?"SC":null),third!=null&&(p==third||q==third)&&(p==null||q==null||p==q));
+        using var hsv = new Mat();
+        Cv2.CvtColor(img, hsv, ColorConversionCodes.BGR2HSV);
+        using var pink = new Mat();
+        Cv2.InRange(hsv, new Scalar(149, 105, 106), new Scalar(174, 255, 255), pink);
+        bool isPink = Cv2.CountNonZero(pink) > img.Total() * .07;
+        int x = Math.Max(1, img.Width / 22), y = Math.Max(1, img.Height / 8);
+        using var line = new Mat(img, new Rect(x, y, img.Width - 2 * x, img.Height - 2 * y));
+        var a = En.Read(line); var b = Ko.Read(line);
+        string? p = Parse(a.Text), q = Parse(b.Text);
+        if (isPink && (p == null || p == "SC") && (q == null || q == "SC")) return ("SC", p == "SC" || q == "SC");
+        if (p != null && p == q) return (p, Math.Max(a.Confidence, b.Confidence) > .76);
+        using var orange = new Mat();
+        Cv2.InRange(hsv, new Scalar(5, 155, 100), new Scalar(21, 255, 255), orange);
+        bool hard = Cv2.CountNonZero(orange) > img.Total() * .12;
+        if (hard && (p == null || p == "HD") && (q == null || q == "HD")) return ("HD", p == "HD" || q == "HD");
+        using var saturation = hsv.ExtractChannel(1);
+        using var text = new Mat(saturation, new Rect(x, y, img.Width - 2 * x, img.Height - 2 * y));
+        var c = En.Read(text);
+        var third = Parse(c.Text);
+        return (p ?? q ?? third ?? (isPink ? "SC" : null), third != null && (p == third || q == third) && (p == null || q == null || p == q));
     }
 
     internal static int? ParseRate(string text)
     {
-        var m=Regex.Match(text.Trim().Replace(" ",""),@"^(100|[0-9]{1,2})[.,]([0-9]{2})%?$");
-        if(!m.Success)return null;
-        int value=int.Parse(m.Groups[1].Value)*100+int.Parse(m.Groups[2].Value);
-        return value<=10000?value:null;
+        var m = Regex.Match(text.Trim().Replace(" ", ""), @"^(100|[0-9]{1,2})[.,]([0-9]{2})%?$");
+        if (!m.Success) return null;
+        int value = int.Parse(m.Groups[1].Value) * 100 + int.Parse(m.Groups[2].Value);
+        return value <= 10000 ? value : null;
     }
-    (int? Value,bool Certain) Rate(Mat img)
+    (int? Value, bool Certain) Rate(Mat img)
     {
-        var a=En.Read(img);
-        var b=Ko.Read(img);
-        int? x=ParseRate(a.Text),y=ParseRate(b.Text);
-        if (x!=null&&x==y) return (x,Math.Max(a.Confidence,b.Confidence)>.9);
-        using var binary=new Mat();
-        Cv2.InRange(img,Scalar.All(170),Scalar.All(255),binary);
-        var z=ParseRate(En.Read(binary).Text);
-        return (z!=null&&(z==x||z==y)?z:x??y??z, z!=null && (z==x||z==y) && (x==null||y==null||x==y));
+        var a = En.Read(img);
+        var b = Ko.Read(img);
+        int? x = ParseRate(a.Text), y = ParseRate(b.Text);
+        if (x != null && x == y) return (x, Math.Max(a.Confidence, b.Confidence) > .9);
+        using var binary = new Mat();
+        Cv2.InRange(img, Scalar.All(170), Scalar.All(255), binary);
+        var z = ParseRate(En.Read(binary).Text);
+        return (z != null && (z == x || z == y) ? z : x ?? y ?? z, z != null && (z == x || z == y) && (x == null || y == null || x == y));
     }
-    int? RawScore(Mat img,int? rate)
+    int? RawScore(Mat img, int? rate)
     {
-        static int? Parse(Reading r)=>r.Confidence>=.84 && Regex.IsMatch(r.Text,@"^\d{1,7}$") && int.TryParse(r.Text,out int n)&&n<=1000000?n:null;
-        var a=Parse(Ko.Read(img));
-        if(a!=null&&a/100==rate)return a;
-        return Parse(En.Read(img))??a;
+        static int? Parse(Reading r) => r.Confidence >= .84 && Regex.IsMatch(r.Text, @"^\d{1,7}$") && int.TryParse(r.Text, out int n) && n <= 1000000 ? n : null;
+        var a = Parse(Ko.Read(img));
+        if (a != null && a / 100 == rate) return a;
+        return Parse(En.Read(img)) ?? a;
     }
-    int? Number(Mat img,int digits)
+    int? Number(Mat img, int digits)
     {
-        var a=Ko.Read(img);var b=En.Read(img);
-        foreach(var r in new[]{a,b}.OrderByDescending(x=>x.Confidence))
+        var a = Ko.Read(img); var b = En.Read(img);
+        foreach (var r in new[] { a, b }.OrderByDescending(x => x.Confidence))
         {
-            if(r.Confidence>=.7 && r.Text.Length<=digits&&r.Text.All(char.IsAsciiDigit)&&int.TryParse(r.Text,out int n))return n;
+            if (r.Confidence >= .7 && r.Text.Length <= digits && r.Text.All(char.IsAsciiDigit) && int.TryParse(r.Text, out int n)) return n;
         }
         return null;
     }
     int? RedNumber(Mat img)
     {
-        using var mask=new Mat();
-        Cv2.InRange(img,new Scalar(0,15,197),new Scalar(120,142,255),mask);
-        Cv2.FindContours(mask,out Point[][] components,out _,RetrievalModes.External,ContourApproximationModes.ApproxSimple);
-        var glyphs=components.Select(c=>Cv2.BoundingRect(c)).Where(r=>r.Height>img.Height*.41&&r.Width<img.Height*.86&&r.Top>0&&r.Bottom<img.Height).ToList();
-        if(glyphs.Count==0)return null;
-        int extra=Math.Max(2,img.Height/5);
-        int x=Math.Max(0,glyphs.Min(r=>r.X)-extra);
-        using var crop=new Mat(img,new Rect(x,0,img.Width-x,img.Height));
-        int maxDigits=glyphs.Count;
-        var digit=Number(crop,maxDigits);
-        if(digit!=null)return digit;
-        using var binary=new Mat(mask,new Rect(x,0,img.Width-x,img.Height));
-        return Number(binary,maxDigits);
+        using var mask = new Mat();
+        Cv2.InRange(img, new Scalar(0, 15, 197), new Scalar(120, 142, 255), mask);
+        Cv2.FindContours(mask, out Point[][] components, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        var glyphs = components.Select(c => Cv2.BoundingRect(c)).Where(r => r.Height > img.Height * .41 && r.Width < img.Height * .86 && r.Top > 0 && r.Bottom < img.Height).ToList();
+        if (glyphs.Count == 0) return null;
+        int extra = Math.Max(2, img.Height / 5);
+        int x = Math.Max(0, glyphs.Min(r => r.X) - extra);
+        using var crop = new Mat(img, new Rect(x, 0, img.Width - x, img.Height));
+        int maxDigits = glyphs.Count;
+        var digit = Number(crop, maxDigits);
+        if (digit != null) return digit;
+        using var binary = new Mat(mask, new Rect(x, 0, img.Width - x, img.Height));
+        return Number(binary, maxDigits);
     }
     static int CountStars(Mat line)
     {
-        using var hsv=new Mat();Cv2.CvtColor(line,hsv,ColorConversionCodes.BGR2HSV);
-        using var mask=new Mat();Cv2.InRange(hsv,new Scalar(0,102,105),new Scalar(180,255,255),mask);
-        int n=0;
-        for(int i=0;i<15;i++)
+        using var hsv = new Mat(); Cv2.CvtColor(line, hsv, ColorConversionCodes.BGR2HSV);
+        using var mask = new Mat(); Cv2.InRange(hsv, new Scalar(0, 102, 105), new Scalar(180, 255, 255), mask);
+        int n = 0;
+        for (int i = 0; i < 15; i++)
         {
-            using var star=new Mat(mask,new Rect(i*line.Width/15,0,line.Width/15,line.Height));
-            if(Cv2.CountNonZero(star)<.25*star.Total())break;
+            using var star = new Mat(mask, new Rect(i * line.Width / 15, 0, line.Width / 15, line.Height));
+            if (Cv2.CountNonZero(star) < .25 * star.Total()) break;
             n++;
         }
         return n;
     }
-    static (bool? Value,bool Certain) Badge(Mat img,int? breaks,int? rate)
+    static (bool? Value, bool Certain) Badge(Mat img, int? breaks, int? rate)
     {
-        using var hsv=new Mat();Cv2.CvtColor(img,hsv,ColorConversionCodes.BGR2HSV);
-        using var blue=new Mat();
-        Cv2.InRange(hsv,new Scalar(80,95,105),new Scalar(155,255,255),blue);
-        double color=Cv2.CountNonZero(blue)/(double)blue.Total();
-        double white=LayoutFinder.White(img,new Rect(0,0,img.Width,img.Height));
-        bool found=color>.07 && white>.12;
-        if(found && (breaks==0||rate==10000))return (true,breaks is 0 or null);
-        if(breaks>0&&!found && rate!=10000)return (false,true);
-        return (null,false);
+        using var hsv = new Mat(); Cv2.CvtColor(img, hsv, ColorConversionCodes.BGR2HSV);
+        using var blue = new Mat();
+        Cv2.InRange(hsv, new Scalar(80, 95, 105), new Scalar(155, 255, 255), blue);
+        double color = Cv2.CountNonZero(blue) / (double)blue.Total();
+        double white = LayoutFinder.White(img, new Rect(0, 0, img.Width, img.Height));
+        bool found = color > .07 && white > .12;
+        if (found && (breaks == 0 || rate == 10000)) return (true, breaks is 0 or null);
+        if (breaks > 0 && !found && rate != 10000) return (false, true);
+        return (null, false);
     }
 }

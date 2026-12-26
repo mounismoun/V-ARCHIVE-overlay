@@ -1,0 +1,95 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using System.Diagnostics;
+using VTrack.Storage;
+using VTrack.Capture;
+using VTrack.Recognition;
+using VTrack.Ui;
+
+namespace VTrack.Tests;
+
+// Window -> D3D11 -> OCR -> stability gate -> SQLite -> HUD. Entirely local, no game process or credentials.
+internal static class PlaybackProbe
+{
+    public static int Run(string result, string select)
+    {
+        var app = new App { TestHost = true }; app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var source = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(result))) };
+        var field = new Window
+        {
+            Title = "VTrack  ·  자체 캡처 검사",
+            WindowStyle = WindowStyle.None,
+            ShowActivated = false,
+            Left = 20,
+            Top = 25,
+            Width = 960,
+            Height = 540,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            Content = source
+        };
+        var animator = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+        animator.Tick += (_, _) => source.Opacity = source.Opacity < 1 ? 1 : .998;
+        var hud = new Overlay();
+        var pref = new Preferences();
+        var db = Catalog.Load();
+        using var store = new Store(Path.Combine(".test", "playback-" + Guid.NewGuid().ToString("N")));
+        using var cts = new CancellationTokenSource();
+        var time = Stopwatch.StartNew();
+        int exit = 1;
+        field.ContentRendered += async (_, _) =>
+        {
+            var handle = new WindowInteropHelper(field).Handle;
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int saves = 0, selected = 0;
+            string last = "";
+            using var loop = new MonitorLoop(() => db, () => pref, f =>
+            {
+                if (f.Message != last) Console.WriteLine($"{time.ElapsedMilliseconds} {f.Message} {f.Width}x{f.Height} {f.TimeMs}ms");
+                last = f.Message;
+                if (f.Layout.Kind == Screen.Select) Interlocked.Increment(ref selected);
+            }, p =>
+            {
+                if (!p.Trusted || !p.Complete(db)) throw new InvalidOperationException("Not trusted");
+                store.Save(p, db, false, false);
+                Console.WriteLine($"SAVE {p.Name} {p.Button} {p.Judge} {p.Rate} MC={p.Mc}");
+                if (Interlocked.Increment(ref saves) == 1) done.TrySetResult();
+            }, () => handle, () => handle);
+            animator.Start();
+            var monitor = Task.Run(() => loop.Run(cts.Token));
+            try
+            {
+                await done.Task.WaitAsync(TimeSpan.FromSeconds(9));
+                var recent = store.Recent(0);
+                hud.Populate(recent, 1, 1, 0, null);
+                hud.Place(Desktop.Client(handle), pref, Desktop.GetDpiForWindow(handle), default);
+                if (!hud.IsVisible) throw new Exception("overlay missing");
+                await Task.Delay(500);
+                field.Width = 1152; field.Height = 648;
+                await Task.Delay(1800);
+                if (saves != 1) throw new Exception("duplicate after resize");
+                source.Source = new BitmapImage(new Uri(Path.GetFullPath(select)));
+                for (int i = 0; i < 35 && selected < 3; i++) await Task.Delay(110);
+                if (selected < 3) throw new Exception("missing selection");
+                source.Source = new BitmapImage(new Uri(Path.GetFullPath(result)));
+                for (int i = 0; i < 55 && saves < 2; i++) await Task.Delay(110);
+                await Task.Delay(850);
+                var all = store.Recent(0);
+                if (saves != 2 || all.Count != 2 || all[0].Play.Prior != all[1].Play.Rate || store.Counts(0).Pending != 0)
+                    throw new Exception("replay check");
+                Console.WriteLine("PASS WGC, OCR, HUD, resize, dedup, repeated play, SQLite");
+                exit = 0;
+            }
+            catch (Exception ex) { Console.WriteLine(ex); }
+            finally
+            {
+                cts.Cancel(); await monitor; animator.Stop(); hud.Close(); field.Close(); app.Shutdown();
+            }
+        };
+        app.Run(field);
+        return exit;
+    }
+}

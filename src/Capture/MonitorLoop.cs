@@ -4,153 +4,186 @@ using OpenCvSharp;
 using VTrack.Recognition;
 namespace VTrack.Capture;
 
-internal sealed record Feed(IntPtr Hwnd,string Message,int Width=0,int Height=0,Layout Layout=default,
-    Analysis? Scan=null,BitmapSource? Preview=null,long TimeMs=0);
+internal sealed record Feed(IntPtr Hwnd, string Message, int Width = 0, int Height = 0, Layout Layout = default,
+    Analysis? Scan = null, BitmapSource? Preview = null, long TimeMs = 0, bool Manual = false);
 
 internal sealed class MonitorLoop : IDisposable
 {
-    readonly Analyzer analyzer=new();
-    readonly object ocrGate=new();
+    readonly Analyzer analyzer = new();
+    readonly object ocrGate = new();
     readonly Func<Catalog> songs;
     readonly Func<Preferences> settings;
     readonly Action<Feed> update;
     readonly Action<Play> save;
+    readonly Func<IntPtr> findGame, foreground;
     int manual;
-    public MonitorLoop(Func<Catalog> db,Func<Preferences> config,Action<Feed> onFrame,Action<Play> onSave)
+    public MonitorLoop(Func<Catalog> db, Func<Preferences> config, Action<Feed> onFrame, Action<Play> onSave, Func<IntPtr>? window = null, Func<IntPtr>? active = null)
     {
-        songs=db;settings=config;update=onFrame;save=onSave;
+        findGame = window ?? Desktop.FindGame; foreground = active ?? Desktop.GetForegroundWindow;
+        songs = db; settings = config; update = onFrame; save = onSave;
     }
-    public void Request()=>Interlocked.Exchange(ref manual,1);
+    public void Request() => Interlocked.Exchange(ref manual, 1);
     internal static BitmapSource Bitmap(Mat bgr)
     {
-        var image=BitmapSource.Create(bgr.Width,bgr.Height,96,96,System.Windows.Media.PixelFormats.Bgr24,null,
-            bgr.Data,checked((int)bgr.Step()*bgr.Height),(int)bgr.Step());
-        image.Freeze();return image;
+        var image = BitmapSource.Create(bgr.Width, bgr.Height, 96, 96, System.Windows.Media.PixelFormats.Bgr24, null,
+            bgr.Data, checked((int)bgr.Step() * bgr.Height), (int)bgr.Step());
+        image.Freeze(); return image;
     }
     public Feed Inspect(string path)
     {
-        var cfg=settings();
-        var bytes=File.ReadAllBytes(path);
-        using var img=Cv2.ImDecode(bytes,ImreadModes.Color);
-        if(img.Empty()||img.Width<150||img.Height<120)throw new InvalidDataException("분석할 수 없는 이미지입니다.");
+        var cfg = settings();
+        var bytes = File.ReadAllBytes(path);
+        using var img = Cv2.ImDecode(bytes, ImreadModes.Color);
+        if (img.Empty() || img.Width < 150 || img.Height < 120) throw new InvalidDataException("분석할 수 없는 이미지입니다.");
         Analysis a;
-        lock(ocrGate)a=analyzer.Read(img,songs(),cfg);
-        if(a.Result!=null)
+        lock (ocrGate) a = analyzer.Read(img, songs(), cfg);
+        if (a.Result != null)
         {
-            var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
-            a=a with{Result=a.Result with{Source="file",SourceId=hash,Reason=a.Result.Trusted?"파일에서 읽은 기록 확인":a.Result.Reason,
-                Preview=cfg.KeepReviewImage?ReviewImage.Crops(img,a):null}};
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            a = a with
+            {
+                Result = a.Result with
+                {
+                    Source = "file",
+                    SourceId = hash,
+                    Reason = a.Result.Trusted ? "파일에서 읽은 기록 확인" : a.Result.Reason,
+                    Preview = cfg.KeepReviewImage ? ReviewImage.Crops(img, a) : null
+                }
+            };
         }
-        using var marked=ReviewImage.Mark(img,a);
-        return new(0,a.Result==null?"지원하는 결과 패널을 찾지 못했습니다.":a.Detail,img.Width,img.Height,a.Layout,a,Bitmap(marked));
+        using var marked = ReviewImage.Mark(img, a);
+        return new(0, a.Result == null ? "지원하는 결과 패널을 찾지 못했습니다." : a.Detail, img.Width, img.Height, a.Layout, a, Bitmap(marked));
     }
 
     public async Task Run(CancellationToken ct)
     {
-        long lastPicture=0,lastFrame=0;
-        int generation=-1,profile=-1;
-        GameCapture? capture=null;
-        Recognition.Tracker tracker=new();
-        IntPtr game=0;
-        var clock=Stopwatch.StartNew();
-        string lastState="";
+        long lastPicture = 0, lastFrame = 0, lastLight = 0;
+        int lastGear = -1, lastSide = -1;
+        string? lastNick = null;
+        int generation = -1, profile = -1;
+        GameCapture? capture = null;
+        Recognition.Tracker tracker = new();
+        IntPtr game = 0;
+        var clock = Stopwatch.StartNew();
+        string lastState = "";
         void Pause(string state)
         {
-            if(lastState==state)return;
-            lastState=state;
-            update(new Feed(game,state));
+            if (lastState == state) return;
+            lastState = state;
+            update(new Feed(game, state));
         }
         void End()
         {
-            capture?.Dispose();capture=null;
-            if(tracker.Flush() is {} pending)save(pending);
-            tracker=new();game=0;generation=-1;
+            capture?.Dispose(); capture = null;
+            if (tracker.Flush() is { } pending) save(pending);
+            tracker = new(); game = 0; generation = -1;
         }
         try
         {
-            int delay=0;
-            while(!ct.IsCancellationRequested)
+            int delay = 0;
+            while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(delay,ct);
-                delay=320;
+                await Task.Delay(delay, ct);
+                delay = 320;
                 try
                 {
-                    var cfg=settings();
-                    if(profile!=cfg.Profile)
+                    var cfg = settings();
+                    if (profile != cfg.Profile)
                     {
-                        tracker=new();profile=cfg.Profile;
+                        tracker = new(); profile = cfg.Profile;
                     }
-                    if(game==0||!Desktop.IsWindow(game)||capture?.Closed==true)
+                    if (cfg.Gear != lastGear || cfg.Side != lastSide || cfg.GameNick != lastNick)
+                    {
+                        tracker.ResetVotes(); lastGear = cfg.Gear; lastSide = cfg.Side; lastNick = cfg.GameNick;
+                    }
+                    if (game == 0 || !Desktop.IsWindow(game) || capture?.Closed == true)
                     {
                         End();
-                        game=Desktop.FindGame();
+                        game = findGame();
                     }
-                    if(game==0){Pause("DJMAX 실행을 기다리는 중");delay=1350;continue;}
-                    if(Desktop.Client(game).Width<160||Desktop.GetForegroundWindow()!=game)
+                    if (game == 0) { Pause("DJMAX 실행을 기다리는 중"); delay = 1350; continue; }
+                    if (Desktop.Client(game).Width < 160 || foreground() != game)
                     {
-                        capture?.Dispose();capture=null;
-                        tracker.ResetVotes();Pause("게임으로 돌아가면 감지를 재개합니다");delay=550;continue;
+                        capture?.Dispose(); capture = null;
+                        tracker.ResetVotes(); Pause("게임으로 돌아가면 감지를 재개합니다"); delay = 550; continue;
                     }
-                    if(capture==null)
+                    if (capture == null)
                     {
                         Pause("게임 창 연결 중");
-                        capture=new GameCapture(game);
-                        lastFrame=clock.ElapsedMilliseconds;generation=-1;
-                        delay=90;
+                        capture = new GameCapture(game);
+                        lastLight = lastFrame = clock.ElapsedMilliseconds; generation = -1;
+                        delay = 90;
                         continue;
                     }
-                    using var frame=capture.Next();
-                    var now=clock.ElapsedMilliseconds;
-                    if(generation!=capture.Revision){tracker.ResetVotes();generation=capture.Revision;}
-                    if(frame==null)
+                    using var frame = capture.Next();
+                    var now = clock.ElapsedMilliseconds;
+                    if (generation != capture.Revision) { tracker.ResetVotes(); generation = capture.Revision; }
+                    if (frame == null)
                     {
-                        delay=110;
-                        if(now-lastFrame>4300)
+                        delay = 110;
+                        if (now - lastFrame > 4300)
                         {
                             Pause("새 프레임 대기 · 캡처 재연결 중");
-                            capture.Dispose();capture=null;delay=850;
+                            capture.Dispose(); capture = null; delay = 850;
                         }
                         continue;
                     }
-                    lastFrame=now;
-                    bool force=Interlocked.Exchange(ref manual,0)!=0;
-                    var layout=LayoutFinder.Find(frame,cfg.Gear);
-                    Analysis? a=null;
-                    var phase=layout.Label;
-                    if(layout.Kind is Screen.Freestyle or Screen.Round)
+                    lastFrame = now;
+                    bool force = Interlocked.Exchange(ref manual, 0) != 0;
+                    using (var tiny = frame.Resize(new Size(80, 45), 0, 0, InterpolationFlags.Nearest))
                     {
-                        if(!tracker.Settled||force||layout.Kind==Screen.Round)
+                        var avg = Cv2.Mean(tiny);
+                        if (avg.Val0 + avg.Val1 + avg.Val2 > 7) lastLight = now;
+                        else if (now - lastLight > 4500 && !force)
                         {
-                            lock(ocrGate)a=analyzer.Read(frame,songs(),cfg,layout);
-                            if(a.Result!=null&&cfg.KeepReviewImage&&(!a.Result.Trusted||force))
-                                a=a with{Result=a.Result with{Preview=ReviewImage.Crops(frame,a)}};
+                            Pause("검은 화면 감지 · 보더리스 모드 또는 이미지 열기를 사용하세요.");
+                            tracker.ResetVotes(); delay = 800; continue;
                         }
-                        if(layout.Kind==Screen.Round){phase="대전 · 라운드 추적 중";delay=375;}
-                        else {delay=tracker.Settled?340:105;phase=tracker.Settled?"결과 확인 완료":"결과 확인 중";}
                     }
-                    if(ct.IsCancellationRequested||settings().Profile!=profile)continue;
-                    foreach(var p in tracker.Observe(layout,a?.Result,now,force))save(p);
-                    if(force&&a?.Result==null)phase="결과 패널을 찾지 못했습니다";
-                    BitmapSource? preview=null;
-                    if(a!=null&&(force||now-lastPicture>950||tracker.Settled))
+                    var layout = LayoutFinder.Find(frame, cfg.Gear);
+                    Analysis? a = null;
+                    var phase = layout.Label;
+                    if (layout.Kind is Screen.Freestyle or Screen.Round)
                     {
-                        using var marked=ReviewImage.Mark(frame,a);
-                        preview=Bitmap(marked);lastPicture=now;
+                        if (!tracker.Settled || force || layout.Kind == Screen.Round || layout.Kind != tracker.LastScreen)
+                        {
+                            lock (ocrGate) a = analyzer.Read(frame, songs(), cfg, layout);
+                            if (a.Result != null && cfg.KeepReviewImage && (!a.Result.Trusted || force))
+                                a = a with { Result = a.Result with { Preview = ReviewImage.Crops(frame, a) } };
+                        }
+                        if (layout.Kind == Screen.Round) { phase = "대전 · 라운드 추적 중"; delay = 375; }
+                        else { delay = tracker.Settled ? 340 : 105; phase = tracker.Settled ? "결과 확인 완료" : "결과 확인 중"; }
                     }
-                    lastState="";
-                    update(new Feed(game,phase,frame.Width,frame.Height,layout,a,preview,clock.ElapsedMilliseconds-now));
+                    if (ct.IsCancellationRequested || settings() != cfg || foreground() != game) continue;
+                    if (force && a == null) a = new Analysis(layout, null, [], "보이는 영역에서 지원하는 결과를 찾지 못했습니다.");
+                    var currentSize = Desktop.Client(game);
+                    if (Math.Abs(currentSize.Width - frame.Width) > 2 || Math.Abs(currentSize.Height - frame.Height) > 2)
+                    {
+                        tracker.ResetVotes(); delay = 95; continue;
+                    }
+                    var actions = tracker.Observe(layout, a?.Result, now, force);
+                    foreach (var p in actions) save(p);
+                    if (force) phase = a?.Result == null ? "결과 패널 미인식 · 화면 인식 탭 확인" : actions.Count == 0 ? "이미 처리된 플레이입니다" : "검토함에 저장했습니다";
+                    BitmapSource? preview = null;
+                    if (a != null && (force || now - lastPicture > 950 || tracker.Settled))
+                    {
+                        using var marked = ReviewImage.Mark(frame, a);
+                        preview = Bitmap(marked); lastPicture = now;
+                    }
+                    lastState = "";
+                    update(new Feed(game, phase, frame.Width, frame.Height, layout, a, preview, clock.ElapsedMilliseconds - now, force));
                 }
-                catch(OperationCanceledException)when(ct.IsCancellationRequested){break;}
-                catch(Exception ex)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+                catch (Exception ex)
                 {
-                    capture?.Dispose();capture=null;
+                    capture?.Dispose(); capture = null;
                     Pause($"캡처 재시도 · {ex.GetType().Name} 0x{ex.HResult:X8}");
-                    delay=4200;
+                    delay = 4200;
                 }
             }
         }
-        catch(OperationCanceledException)when(ct.IsCancellationRequested){}
-        finally{End();}
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { End(); }
     }
-    public void Dispose(){lock(ocrGate)analyzer.Dispose();}
+    public void Dispose() { lock (ocrGate) analyzer.Dispose(); }
 }

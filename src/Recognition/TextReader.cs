@@ -33,38 +33,38 @@ internal sealed class LineReader : IDisposable
         else if (line.Channels() == 1) Cv2.CvtColor(line, color, ColorConversionCodes.GRAY2BGR);
         var width = Math.Clamp((int)Math.Round(line.Width * 48d / line.Height * stretch), 12, 1024);
         using var scaled = new Mat();
-        Cv2.Resize(line.Channels()==3 ? line : color, scaled, new Size(width,48), 0,0,InterpolationFlags.Linear);
-        int stride = Math.Max(160, ((width+7)/8)*8), plane = stride*48;
-        var buffer = new float[plane*3];
+        Cv2.Resize(line.Channels() == 3 ? line : color, scaled, new Size(width, 48), 0, 0, InterpolationFlags.Linear);
+        int stride = Math.Max(160, ((width + 7) / 8) * 8), plane = stride * 48;
+        var buffer = new float[plane * 3];
         var p = (byte*)scaled.Data;
-        for (int y=0;y<48;y++)
-        for (int x=0;x<width;x++)
-        for (int c=0;c<3;c++)
-        {
-            float v = *p++ / 127.5f - 1f;
-            buffer[c*plane+y*stride+x] = invert ? -v : v;
-        }
-        var tensor = new DenseTensor<float>(buffer, new[] {1,3,48,stride});
-        using var output = net.Run([NamedOnnxValue.CreateFromTensor(input,tensor)]);
+        for (int y = 0; y < 48; y++)
+            for (int x = 0; x < width; x++)
+                for (int c = 0; c < 3; c++)
+                {
+                    float v = *p++ / 127.5f - 1f;
+                    buffer[c * plane + y * stride + x] = invert ? -v : v;
+                }
+        var tensor = new DenseTensor<float>(buffer, new[] { 1, 3, 48, stride });
+        using var output = net.Run([NamedOnnxValue.CreateFromTensor(input, tensor)]);
         var logits = output.First().AsTensor<float>();
         var classes = logits.Dimensions[2];
-        if (classes!=alphabet.Length) throw new InvalidDataException($"OCR 문자 사전 불일치 {classes}/{alphabet.Length}");
+        if (classes != alphabet.Length) throw new InvalidDataException($"OCR 문자 사전 불일치 {classes}/{alphabet.Length}");
         var spans = ((DenseTensor<float>)logits).Buffer.Span;
-        int last=-1, n=0;
+        int last = -1, n = 0;
         double total = 0;
         var s = new StringBuilder();
-        for (int t=0;t<logits.Dimensions[1];t++)
+        for (int t = 0; t < logits.Dimensions[1]; t++)
         {
-            var row = spans.Slice(t*classes,classes);
-            int k=0;
-            for (int i=1;i<row.Length;i++) if (row[i]>row[k]) k=i;
-            if (k>0 && k!=last)
+            var row = spans.Slice(t * classes, classes);
+            int k = 0;
+            for (int i = 1; i < row.Length; i++) if (row[i] > row[k]) k = i;
+            if (k > 0 && k != last)
             {
-                s.Append(alphabet[k]); n++; total+=row[k];
+                s.Append(alphabet[k]); n++; total += row[k];
             }
-            last=k;
+            last = k;
         }
-        return new(s.ToString().Normalize().Trim(), n==0?0:total/n);
+        return new(s.ToString().Normalize().Trim(), n == 0 ? 0 : total / n);
     }
 
     public void Dispose() => net.Dispose();

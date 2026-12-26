@@ -8,205 +8,225 @@ public partial class MainWindow
 {
     void ApplySettings()
     {
-        changing=true;
-        var p=preferences;
-        Nickname.Text=p.Nick;
-        Gear.SelectedIndex=p.Gear;Side.SelectedIndex=p.Side;Corner.SelectedIndex=p.Corner;
-        Zoom.Value=p.Scale;Alpha.Value=p.Opacity;
-        GameNick.Text=p.GameNick;
-        OverlayOn.IsChecked=p.ShowOverlay;
-        StartOn.IsChecked=p.AutoStart;
-        KeepReview.IsChecked=p.KeepReviewImage;
-        B4.IsChecked=p.Buttons.Contains(4); B5.IsChecked=p.Buttons.Contains(5);
-        B6.IsChecked=p.Buttons.Contains(6); B8.IsChecked=p.Buttons.Contains(8);
+        changing = true;
+        var p = preferences;
+        Nickname.Text = p.Nick;
+        Gear.SelectedIndex = p.Gear; Side.SelectedIndex = p.Side; Corner.SelectedIndex = p.Corner;
+        Zoom.Value = p.Scale; Alpha.Value = p.Opacity;
+        GameNick.Text = p.GameNick;
+        OverlayOn.IsChecked = p.ShowOverlay;
+        StartOn.IsChecked = p.AutoStart;
+        KeepReview.IsChecked = p.KeepReviewImage;
+        B4.IsChecked = p.Buttons.Contains(4); B5.IsChecked = p.Buttons.Contains(5);
+        B6.IsChecked = p.Buttons.Contains(6); B8.IsChecked = p.Buttons.Contains(8);
         LinkLabels();
-        changing=false;
+        changing = false;
     }
     void LinkLabels()
     {
-        var p=preferences;
+        var p = preferences;
         ZoomLabel();
-        bool linked=p.Profile>0,hasKey=false;
-        try{hasKey=!test&&linked&&vault.Load(p.Profile)!=null;}
-        catch(Exception ex){Notify(Sync.SafeError(ex));}
-        LinkInfo.Text=linked?$"{p.Nick}   ·   서버 기록 {store.RemoteCount(p.Profile):N0}개":"닉네임으로 기존 기록을 불러올 수 있습니다.";
-        CredInfo.Text=hasKey?"Windows 자격 증명 관리자에 인증키가 저장되어 있습니다.":"계정을 연결한 다음 V-ARCHIVE 클라이언트의 인증 파일을 선택하세요.";
-        AccountFile.IsEnabled=Disconnect.IsEnabled=RefreshRemote.IsEnabled=linked;
-        AccountFile.Content=hasKey?"인증키 삭제":"account.txt 연결";
-        Auto.IsEnabled=hasKey;
-        Auto.IsChecked=hasKey&&p.AutoUpload;
-        SongsInfo.Text=$"곡 사전 {catalog.Songs.Length:N0}곡    ·    이 계정의 기록은 PC에 저장됩니다.";
+        bool linked = p.Profile > 0, hasKey = false;
+        try { hasKey = !test && linked && vault.Load(p.Profile) != null; }
+        catch (Exception ex) { Notify(Sync.SafeError(ex)); }
+        LinkInfo.Text = linked ? $"{p.Nick}   ·   서버 기록 {store.RemoteCount(p.Profile):N0}개" : "닉네임으로 기존 기록을 불러올 수 있습니다.";
+        CredInfo.Text = hasKey ? "Windows 자격 증명 관리자에 인증키가 저장되어 있습니다." : "계정을 연결한 다음 V-ARCHIVE 클라이언트의 인증 파일을 선택하세요.";
+        AccountFile.IsEnabled = Disconnect.IsEnabled = RefreshRemote.IsEnabled = linked;
+        AccountFile.Content = hasKey ? "인증키 삭제" : "account.txt 연결";
+        Auto.IsEnabled = hasKey;
+        Auto.IsChecked = hasKey && p.AutoUpload;
+        SongsInfo.Text = $"곡 사전 {catalog.Songs.Length:N0}곡    ·    이 계정의 기록은 PC에 저장됩니다.";
     }
-    void ZoomLabel(){ScaleText.Text=$"{Zoom.Value:0}%";OpacityText.Text=$"{Alpha.Value:0}%";}
-    void SaveSettings(Preferences p){store.Settings=p;preferences=p;}
-    void SimpleSettingChanged(object sender,RoutedEventArgs e)
+    void ZoomLabel() { ScaleText.Text = $"{Zoom.Value:0}%"; OpacityText.Text = $"{Alpha.Value:0}%"; }
+    void SaveSettings(Preferences p) { store.Settings = p; preferences = p; }
+    void SimpleSettingChanged(object sender, RoutedEventArgs e)
     {
-        if(!ready||changing||closing)return;
-        SaveSettings(preferences with{
-            Gear=Math.Max(0,Gear.SelectedIndex),Side=Math.Max(0,Side.SelectedIndex),GameNick=GameNick.Text.Trim(),
-            Corner=Math.Max(0,Corner.SelectedIndex),Scale=(int)Zoom.Value,Opacity=(int)Alpha.Value,
-            KeepReviewImage=KeepReview.IsChecked==true,ShowOverlay=OverlayOn.IsChecked==true,AutoStart=StartOn.IsChecked==true
+        if (!ready || changing || closing) return;
+        SaveSettings(preferences with
+        {
+            Gear = Math.Max(0, Gear.SelectedIndex),
+            Side = Math.Max(0, Side.SelectedIndex),
+            GameNick = GameNick.Text.Trim(),
+            Corner = Math.Max(0, Corner.SelectedIndex),
+            Scale = (int)Zoom.Value,
+            Opacity = (int)Alpha.Value,
+            KeepReviewImage = KeepReview.IsChecked == true,
+            ShowOverlay = OverlayOn.IsChecked == true,
+            AutoStart = StartOn.IsChecked == true
         });
         ZoomLabel();
     }
-    void ApplyRecognition(object sender,RoutedEventArgs e){SimpleSettingChanged(sender,e);Notify("인식 설정을 저장했습니다.");}
+    void ApplyRecognition(object sender, RoutedEventArgs e) { SimpleSettingChanged(sender, e); Notify("인식 설정을 저장했습니다."); }
     int[] ButtonsSelected()
     {
-        var checks=new[]{B4.IsChecked,B5.IsChecked,B6.IsChecked,B8.IsChecked};
-        var selected=Format.Buttons.Where((_,i)=>checks[i]==true).ToArray();
-        if(selected.Length==0)throw new InvalidDataException("동기화할 버튼을 하나 이상 선택하세요.");
+        var checks = new[] { B4.IsChecked, B5.IsChecked, B6.IsChecked, B8.IsChecked };
+        var selected = Format.Buttons.Where((_, i) => checks[i] == true).ToArray();
+        if (selected.Length == 0) throw new InvalidDataException("동기화할 버튼을 하나 이상 선택하세요.");
         return selected;
     }
-    async Task Exclusive(Func<CancellationToken,Task> change)
+    void ButtonFilterChanged(object sender, RoutedEventArgs e)
     {
-        if(test||closing)return;
-        SettingsPage.IsEnabled=false;
+        if (!ready || changing || closing) return;
+        if (B4.IsChecked != true && B5.IsChecked != true && B6.IsChecked != true && B8.IsChecked != true)
+        {
+            ((System.Windows.Controls.CheckBox)sender).IsChecked = true;
+            Notify("동기화할 버튼을 하나 이상 선택하세요. 자동 업로드는 별도로 끌 수 있습니다.");
+            return;
+        }
+        SaveSettings(preferences with { Buttons = ButtonsSelected() });
+    }
+    async Task Exclusive(Func<CancellationToken, Task> change)
+    {
+        if (test || closing) return;
+        SettingsPage.IsEnabled = false;
         try
         {
             await syncLock.WaitAsync(lifetime.Token);
-            try{await change(lifetime.Token);}
-            finally{syncLock.Release();}
+            try { await change(lifetime.Token); }
+            finally { syncLock.Release(); }
         }
-        catch(Exception ex){Notify(Sync.SafeError(ex));}
+        catch (Exception ex) { Notify(Sync.SafeError(ex)); }
         finally
         {
-            if(!closing){SettingsPage.IsEnabled=true;LinkLabels();RenderData();}
+            if (!closing) { SettingsPage.IsEnabled = true; LinkLabels(); RenderData(); }
         }
     }
-    async void ConnectClick(object sender,RoutedEventArgs args)
+    async void ConnectClick(object sender, RoutedEventArgs args)
     {
-        string nick=Nickname.Text.Trim(),token=OpenToken.Password.Trim();
+        string nick = Nickname.Text.Trim(), token = OpenToken.Password.Trim();
         OpenToken.Clear();
-        await Exclusive(async ct=>
+        await Exclusive(async ct =>
         {
-            var selected=ButtonsSelected();
-            var cfg=await sync.Connect(preferences with{Nick=nick,Buttons=selected},token,ct);
-            if(cfg.Profile!=preferences.Profile)
+            var selected = ButtonsSelected();
+            var cfg = await sync.Connect(preferences with { Nick = nick, Buttons = selected }, token, ct);
+            if (cfg.Profile != preferences.Profile)
             {
-                notice=null;Preview.Source=null;NoPreview.Visibility=Visibility.Visible;ScanDetail.Text=ScanSize.Text="";
+                notice = null; Preview.Source = null; NoPreview.Visibility = Visibility.Visible; ScanDetail.Text = ScanSize.Text = "";
             }
-            SaveSettings(cfg);ApplySettings();
-            await sync.Refresh(cfg,true,ct,selected[0]);
+            SaveSettings(cfg); ApplySettings();
+            await sync.Refresh(cfg, true, ct, selected[0]);
             Notify($"{cfg.Nick} 계정의 기록을 불러왔습니다.");
         });
     }
-    async void RefreshClick(object sender,RoutedEventArgs args)=>await Exclusive(async ct=>
+    async void RefreshClick(object sender, RoutedEventArgs args) => await Exclusive(async ct =>
     {
-        var cfg=preferences with{Buttons=ButtonsSelected()};
-        var nick=await sync.Refresh(cfg,true,ct);
-        SaveSettings(cfg with{Nick=nick});
-        Nickname.Text=nick;Notify("기록을 동기화했습니다.");
+        var cfg = preferences with { Buttons = ButtonsSelected() };
+        var nick = await sync.Refresh(cfg, true, ct);
+        SaveSettings(cfg with { Nick = nick });
+        Nickname.Text = nick; Notify("기록을 동기화했습니다.");
     });
-    async void DisconnectClick(object sender,RoutedEventArgs e)
+    async void DisconnectClick(object sender, RoutedEventArgs e)
     {
-        if(MessageBox.Show(this,"이 계정의 저장된 인증키를 삭제하고 로컬 전용으로 전환할까요? 기존 플레이 기록은 같은 계정으로 연결하면 다시 볼 수 있습니다.","계정 연결 해제",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
-        await Exclusive(ct=>
+        if (MessageBox.Show(this, "이 계정의 저장된 인증키를 삭제하고 로컬 전용으로 전환할까요? 기존 플레이 기록은 같은 계정으로 연결하면 다시 볼 수 있습니다.", "계정 연결 해제", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        await Exclusive(ct =>
         {
-            vault.Remove(preferences.Profile);vault.Remove(preferences.Profile,true);
-            SaveSettings(preferences with{Nick="",UserNo=null,AutoUpload=false});
+            store.HaltUploads(preferences.Profile, "계정 연결 해제");
+            vault.Remove(preferences.Profile); vault.Remove(preferences.Profile, true);
+            SaveSettings(preferences with { Nick = "", UserNo = null, AutoUpload = false });
             ApplySettings();
-            Preview.Source=null;NoPreview.Visibility=Visibility.Visible;ScanDetail.Text=ScanSize.Text="";
-            notice=null;
+            Preview.Source = null; NoPreview.Visibility = Visibility.Visible; ScanDetail.Text = ScanSize.Text = "";
+            notice = null;
             Notify("로컬 전용으로 전환했습니다.");
             return Task.CompletedTask;
         });
     }
-    async void AuthClick(object sender,RoutedEventArgs e)
+    async void AuthClick(object sender, RoutedEventArgs e)
     {
-        await Exclusive(async ct=>
+        await Exclusive(async ct =>
         {
-            var cfg=preferences;
-            if(vault.Load(cfg.Profile)!=null)
+            var cfg = preferences;
+            if (vault.Load(cfg.Profile) != null)
             {
-                if(MessageBox.Show(this,"저장한 등록 인증키를 삭제하고 자동 전송을 중지할까요? 원본 account.txt는 유지됩니다.","인증키 삭제",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-                SaveSettings(cfg with{AutoUpload=false});
+                if (MessageBox.Show(this, "저장한 등록 인증키를 삭제하고 자동 전송을 중지할까요? 원본 account.txt는 유지됩니다.", "인증키 삭제", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+                store.HaltUploads(cfg.Profile, "인증키 삭제");
+                SaveSettings(cfg with { AutoUpload = false });
                 vault.Remove(cfg.Profile);
-                Notify("인증키를 삭제했습니다.");return;
+                Notify("인증키를 삭제했습니다."); return;
             }
-            var dialog=new OpenFileDialog{Title="V-ARCHIVE 인증 파일 선택",Filter="V-ARCHIVE 계정|account.txt|텍스트 파일|*.txt"};
-            if(dialog.ShowDialog(this)!=true)return;
-            if(new FileInfo(dialog.FileName).Length>2048)throw new InvalidDataException("인증 파일 형식을 확인하세요.");
-            var (id,secret)=Vault.Parse(await File.ReadAllTextAsync(dialog.FileName,ct));
-            if(id!=cfg.Profile)throw new InvalidDataException("파일과 조회 계정의 유저 번호가 다릅니다.");
-            await api.Get(cfg.Nick,cfg.Buttons[0],ct,id,0);
-            vault.Put(id,secret);
+            var dialog = new OpenFileDialog { Title = "V-ARCHIVE 인증 파일 선택", Filter = "V-ARCHIVE 계정|account.txt|텍스트 파일|*.txt" };
+            if (dialog.ShowDialog(this) != true) return;
+            if (new FileInfo(dialog.FileName).Length > 2048) throw new InvalidDataException("인증 파일 형식을 확인하세요.");
+            var (id, secret) = Vault.Parse(await File.ReadAllTextAsync(dialog.FileName, ct));
+            if (id != cfg.Profile) throw new InvalidDataException("파일과 조회 계정의 유저 번호가 다릅니다.");
+            await api.Get(cfg.Nick, cfg.Buttons[0], ct, id, 0);
+            vault.Put(id, secret);
             Notify("계정 번호가 일치합니다. 등록 인증키를 저장했습니다.");
         });
     }
-    void AutoClick(object sender,RoutedEventArgs e)
+    void AutoClick(object sender, RoutedEventArgs e)
     {
-        if(!ready||changing)return;
-        bool auto=Auto.IsChecked==true;
-        if(auto&&MessageBox.Show(this,$"{preferences.Nick} 계정에 새로 감지한 일반 판정 기록을 자동 전송할까요?\n\n정확한 판독과 서버 재조회를 통과한 기록만 전송합니다. 보류 중인 이전 자동 전송도 재개합니다.","자동 업로드",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)
-        {Auto.IsChecked=false;return;}
-        SaveSettings(preferences with{AutoUpload=auto});RenderData();
+        if (!ready || changing) return;
+        bool auto = Auto.IsChecked == true;
+        if (auto && MessageBox.Show(this, $"{preferences.Nick} 계정에 새로 감지한 일반 판정 기록을 자동 전송할까요?\n\n정확한 판독과 서버 재조회를 통과한 기록만 전송합니다. 보류 중인 이전 자동 전송도 재개합니다.", "자동 업로드", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        { Auto.IsChecked = false; return; }
+        SaveSettings(preferences with { AutoUpload = auto }); RenderData();
     }
-    async void UpdateSongs(object sender,RoutedEventArgs e)=>await Exclusive(async ct=>
+    async void UpdateSongs(object sender, RoutedEventArgs e) => await Exclusive(async ct =>
     {
-        var data=await api.Songs(ct);store.UpdateSongs(data.Json);catalog=data.Songs;
+        var data = await api.Songs(ct); store.UpdateSongs(data.Json); catalog = data.Songs;
         Notify($"곡 사전 {catalog.Songs.Length:N0}곡을 저장했습니다.");
     });
-    async void ExportClick(object sender,RoutedEventArgs e)
+    async void ExportClick(object sender, RoutedEventArgs e)
     {
-        var dialog=new SaveFileDialog{FileName=$"VTrack-{DateTime.Today:yyyyMMdd}.json",Filter="내 기록|*.json",AddExtension=true};
-        if(dialog.ShowDialog(this)!=true)return;
+        var dialog = new SaveFileDialog { FileName = $"VTrack-{DateTime.Today:yyyyMMdd}.json", Filter = "내 기록|*.json", AddExtension = true };
+        if (dialog.ShowDialog(this) != true) return;
         try
         {
-            var records=store.Recent(preferences.Profile,false,null,-1).Select(r=>r.Play with{Left=null,Right=null,Preview=null});
-            await File.WriteAllTextAsync(dialog.FileName,Format.Encode(records));
+            var records = store.Recent(preferences.Profile, false, null, -1).Select(r => r.Play with { Left = null, Right = null, Preview = null });
+            await File.WriteAllTextAsync(dialog.FileName, Format.Encode(records));
             Notify("확정한 기록을 JSON으로 내보냈습니다.");
         }
-        catch(Exception ex){Notify(Sync.SafeError(ex));}
+        catch (Exception ex) { Notify(Sync.SafeError(ex)); }
     }
     async Task BackgroundSync(CancellationToken ct)
     {
-        long next=0;
-        while(!ct.IsCancellationRequested)
+        long next = 0;
+        while (!ct.IsCancellationRequested)
         {
             try
             {
-                var cfg=preferences;
-                if(cfg.Profile>0)
+                var cfg = preferences;
+                if (cfg.Profile > 0)
                 {
                     await syncLock.WaitAsync(ct);
                     try
                     {
-                        if(preferences.Profile!=cfg.Profile)continue;
-                        bool changed=await sync.ProcessOne(cfg,catalog,ct);
-                        if(changed)
+                        if (preferences.Profile != cfg.Profile) continue;
+                        bool changed = await sync.ProcessOne(cfg, catalog, ct);
+                        if (changed)
                         {
-                            await Dispatcher.InvokeAsync(()=>
+                            await Dispatcher.InvokeAsync(() =>
                             {
-                                if(closing)return;
-                                if(!store.Settings.AutoUpload && preferences.AutoUpload)
+                                if (closing) return;
+                                if (!store.Settings.AutoUpload && preferences.AutoUpload)
                                 {
-                                    preferences=store.Settings;Notify("인증 오류로 자동 전송을 중단했습니다.");
+                                    preferences = store.Settings; Notify("인증 오류로 자동 전송을 중단했습니다.");
                                 }
-                                RenderData();LinkLabels();
+                                RenderData(); LinkLabels();
                             });
                         }
-                        if(Environment.TickCount64>next)
+                        if (Environment.TickCount64 > next)
                         {
-                            next=Environment.TickCount64+900000;
-                            var nick=await sync.Refresh(cfg,false,ct);
-                            await Dispatcher.InvokeAsync(()=>
+                            next = Environment.TickCount64 + 900000;
+                            var nick = await sync.Refresh(cfg, false, ct);
+                            await Dispatcher.InvokeAsync(() =>
                             {
-                                if(closing)return;
-                                if(preferences.Profile==cfg.Profile && preferences.Nick!=nick)SaveSettings(preferences with{Nick=nick});
-                                LinkLabels();RenderData();
+                                if (closing) return;
+                                if (preferences.Profile == cfg.Profile && preferences.Nick != nick) SaveSettings(preferences with { Nick = nick });
+                                LinkLabels(); RenderData();
                             });
                         }
                     }
-                    finally{syncLock.Release();}
+                    finally { syncLock.Release(); }
                 }
             }
-            catch(OperationCanceledException)when(ct.IsCancellationRequested){break;}
-            catch(Exception ex)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (Exception ex)
             {
-                if(!closing)await Dispatcher.InvokeAsync(()=>Notify("동기화 보류 · "+Sync.SafeError(ex)));
-                next=Environment.TickCount64+180000;
+                if (!closing) await Dispatcher.InvokeAsync(() => Notify("동기화 보류 · " + Sync.SafeError(ex)));
+                next = Environment.TickCount64 + 180000;
             }
-            try{await Task.Delay(3500,ct);}catch(OperationCanceledException){break;}
+            try { await Task.Delay(3500, ct); } catch (OperationCanceledException) { break; }
         }
     }
 }

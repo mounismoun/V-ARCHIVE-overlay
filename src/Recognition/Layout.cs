@@ -2,159 +2,164 @@ using OpenCvSharp;
 namespace VTrack.Recognition;
 
 internal enum Screen { Other, Freestyle, Round, Select }
-internal readonly record struct Layout(Screen Kind,Rect Frame,int Gear, int Edge=0)
+internal readonly record struct Layout(Screen Kind, Rect Frame, int Gear, int Edge = 0)
 {
-    public Rect Field(int x,int y,int w,int h,bool side=false)
+    public Rect Field(int x, int y, int w, int h, bool side = false)
     {
-        double sx=Frame.Width/(Kind==Screen.Round?228d:2560d);
-        double sy=Frame.Height/(Kind==Screen.Round?407d:1440d);
-        int left=Frame.Left+(int)Math.Round(sx*x);
-        int top=Frame.Top+(int)Math.Round(sy*y);
-        if(side)left-=Edge;
-        return new Rect(left,top,Math.Max(1,(int)Math.Round(sx*w)),Math.Max(1,(int)Math.Round(sy*h)));
+        double sx = Frame.Width / (Kind == Screen.Round ? 228d : 2560d);
+        double sy = Frame.Height / (Kind == Screen.Round ? 407d : 1440d);
+        int left = Frame.Left + (int)Math.Round(sx * x);
+        int top = Frame.Top + (int)Math.Round(sy * y);
+        if (side) left -= Edge;
+        return new Rect(left, top, Math.Max(1, (int)Math.Round(sx * w)), Math.Max(1, (int)Math.Round(sy * h)));
     }
-    public string Label=>Kind switch { Screen.Freestyle=>"프리스타일 결과", Screen.Round=>"래더 · VS", Screen.Select=>"선곡", _=>"결과 대기" };
+    public string Label => Kind switch { Screen.Freestyle => "프리스타일 결과", Screen.Round => "래더 · VS", Screen.Select => "선곡", _ => "결과 대기" };
 }
 
 internal static class LayoutFinder
 {
-    public static Layout Find(Mat img, int gear=0)
+    public static Layout Find(Mat img, int gear = 0)
     {
-        var size=img.Size();
-        if(size.Width<160 || size.Height<200)return default;
-        if(size.Width>=size.Height)
+        var size = img.Size();
+        if (size.Width < 160 || size.Height < 200) return default;
+        if (size.Width >= size.Height)
         {
-            foreach(var r in Frames(img))
+            foreach (var r in Frames(img))
             {
-                if(White(img,r.Field(1186,806,188,47))<.075 || White(img,r.Field(1044,950,472,110))<.08)continue;
-                if(White(img,r.Field(102,38,72,90,true))<.11 || !HasEdges(img,r.Field(124,314,322,37,true)))continue;
-                if(HasEdges(img,r.Field(1045,907,130,40)) && HasEdges(img,r.Field(938,108,136,38))) return r;
+                if (White(img, r.Field(1186, 806, 188, 47)) < .075 || White(img, r.Field(1044, 950, 472, 110)) < .08) continue;
+                if (White(img, r.Field(102, 38, 72, 90, true)) < .11 || !HasEdges(img, r.Field(124, 314, 322, 37, true))) continue;
+                if (HasEdges(img, r.Field(1045, 907, 130, 40)) && HasEdges(img, r.Field(938, 108, 136, 38))) return r;
             }
         }
-        return RoundOrPlay(img,gear);
+        return RoundOrPlay(img, gear);
     }
 
     // Try centered 16:9, native, and edge-anchored side panels. Each candidate must pass independent visual checks.
     private static IEnumerable<Layout> Frames(Mat img)
     {
-        int w=img.Width,h=img.Height;
-        int vw=Math.Min(w,(int)Math.Round(h*16d/9)), vh=Math.Min(h,(int)Math.Round(w*9d/16));
-        int x=(w-vw)/2,y=(h-vh)/2;
-        var fit=new Layout(Screen.Freestyle,new Rect(x,y,vw,vh),0);
+        int w = img.Width, h = img.Height;
+        int vw = Math.Min(w, (int)Math.Round(h * 16d / 9)), vh = Math.Min(h, (int)Math.Round(w * 9d / 16));
+        int x = (w - vw) / 2, y = (h - vh) / 2;
+        var fit = new Layout(Screen.Freestyle, new Rect(x, y, vw, vh), 0);
         yield return fit;
-        if (x>1) yield return fit with { Edge=x };
-        if(y>1) yield return fit with { Frame=new Rect(0,0,vw,vh) };
-        if(x!=0||y!=0) yield return new Layout(Screen.Freestyle,new Rect(0,0,w,h),0);
+        if (x > 1) yield return fit with { Edge = x };
+        if (y > 1) yield return fit with { Frame = new Rect(0, 0, vw, vh) };
+        if (x != 0 || y != 0) yield return new Layout(Screen.Freestyle, new Rect(0, 0, w, h), 0);
         // Extra borders, including boxed stream/screenshot crops.
-        using var small=new Mat();
-        Cv2.Resize(img,small,new Size(320,180));
-        using var grey=new Mat();
-        Cv2.CvtColor(small,grey,ColorConversionCodes.BGR2GRAY);
-        using var mask=grey.Threshold(9,255,ThresholdTypes.Binary);
-        var box=Cv2.BoundingRect(mask);
-        if (box.Width>210&&box.Height>100&&(box.Width<316||box.Height<176))
-            yield return new Layout(Screen.Freestyle,new Rect(box.X*w/320,box.Y*h/180,box.Width*w/320,box.Height*h/180),0);
+        using var small = new Mat();
+        Cv2.Resize(img, small, new Size(320, 180));
+        using var grey = new Mat();
+        Cv2.CvtColor(small, grey, ColorConversionCodes.BGR2GRAY);
+        using var mask = grey.Threshold(9, 255, ThresholdTypes.Binary);
+        var box = Cv2.BoundingRect(mask);
+        if (box.Width > 210 && box.Height > 100 && (box.Width < 316 || box.Height < 176))
+            yield return new Layout(Screen.Freestyle, new Rect(box.X * w / 320, box.Y * h / 180, box.Width * w / 320, box.Height * h / 180), 0);
     }
 
-    internal static double White(Mat img,Rect rect)
+    internal static double White(Mat img, Rect rect)
     {
-        if (!Inside(img,rect)) return 0;
-        using var roi=new Mat(img,rect);
-        using var mask=new Mat();
-        Cv2.InRange(roi,new Scalar(171,171,171),Scalar.All(255),mask);
-        return Cv2.CountNonZero(mask)/(double)roi.Total();
+        if (!Inside(img, rect)) return 0;
+        using var roi = new Mat(img, rect);
+        using var mask = new Mat();
+        Cv2.InRange(roi, new Scalar(171, 171, 171), Scalar.All(255), mask);
+        return Cv2.CountNonZero(mask) / (double)roi.Total();
     }
-    internal static bool Inside(Mat img,Rect r)=>r.X>=0&&r.Y>=0&&r.Width>0&&r.Height>0&&r.Right<=img.Width&&r.Bottom<=img.Height;
-    static bool HasEdges(Mat img,Rect rect)
+    internal static bool Inside(Mat img, Rect r) => r.X >= 0 && r.Y >= 0 && r.Width > 0 && r.Height > 0 && r.Right <= img.Width && r.Bottom <= img.Height;
+    static bool HasEdges(Mat img, Rect rect)
     {
-        if(!Inside(img,rect))return false;
-        using var roi=new Mat(img,rect);
-        using var grey=new Mat();
-        Cv2.CvtColor(roi,grey,ColorConversionCodes.BGR2GRAY);
-        Cv2.MeanStdDev(grey,out var _,out var s);
-        return s.Val0>13;
+        if (!Inside(img, rect)) return false;
+        using var roi = new Mat(img, rect);
+        using var grey = new Mat();
+        Cv2.CvtColor(roi, grey, ColorConversionCodes.BGR2GRAY);
+        Cv2.MeanStdDev(grey, out var _, out var s);
+        return s.Val0 > 13;
     }
-    static Layout RoundOrPlay(Mat img,int gear)
+    static Layout RoundOrPlay(Mat img, int gear)
     {
-        double scale=Math.Min(1,540d/img.Height);
-        using var small=new Mat();
-        Cv2.Resize(img,small,new Size(),scale,scale,InterpolationFlags.Linear);
-        using var hsv=new Mat();
-        Cv2.CvtColor(small,hsv,ColorConversionCodes.BGR2HSV);
-        using var saturated=new Mat();
-        Cv2.InRange(hsv,new Scalar(0,116,115),new Scalar(180,255,255),saturated);
-        using var kernel=Cv2.GetStructuringElement(MorphShapes.Rect,new Size(5,3));
-        Cv2.MorphologyEx(saturated,saturated,MorphTypes.Close,kernel);
-        Cv2.FindContours(saturated,out Point[][] contours,out _,RetrievalModes.List,ContourApproximationModes.ApproxSimple);
-        var headers=contours.Select(c=>Cv2.BoundingRect(c)).Where(r=>r.Width>small.Height*.12 && r.Width<small.Height*.72
-            && r.Width>=55 && r.Width>r.Height*5.35 && r.Width<r.Height*9.6).OrderBy(r=>Math.Abs((r.X+r.Width/2d)/small.Width-(gear==2?.18:.50)));
-        foreach(var head in headers)
+        double scale = Math.Min(1, 540d / img.Height);
+        using var small = new Mat();
+        Cv2.Resize(img, small, new Size(), scale, scale, InterpolationFlags.Linear);
+        using var hsv = new Mat();
+        Cv2.CvtColor(small, hsv, ColorConversionCodes.BGR2HSV);
+        using var saturated = new Mat();
+        Cv2.InRange(hsv, new Scalar(0, 116, 115), new Scalar(180, 255, 255), saturated);
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(5, 3));
+        Cv2.MorphologyEx(saturated, saturated, MorphTypes.Close, kernel);
+        Cv2.FindContours(saturated, out Point[][] contours, out _, RetrievalModes.List, ContourApproximationModes.ApproxSimple);
+        // A bright BGA can touch the header's narrow edge after downscaling and merge the
+        // saturation contours. Also isolate the ROUND bar's red before checking its geometry.
+        using var red = new Mat();
+        Cv2.InRange(small, new Scalar(18, 0, 150), new Scalar(136, 100, 255), red);
+        Cv2.FindContours(red, out Point[][] bars, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        int g = gear != 0 ? gear : LocateGear(small);
+        var headers = contours.Concat(bars).Select(c => Cv2.BoundingRect(c)).Where(r => r.Width > small.Height * .12 && r.Width < small.Height * .72
+            && r.Width >= 55 && r.Width > r.Height * 5.35 && r.Width < r.Height * 9.6).Distinct().OrderBy(r => Math.Abs((r.X + r.Width / 2d) / small.Width - (g == 2 ? .18 : .50)));
+        foreach (var head in headers)
         {
-            double s=head.Width/222d;
-            int w=(int)Math.Round(228*s/scale),h=(int)Math.Round(407*s/scale);
-            int x=Math.Max(0,(int)Math.Round((head.X-3*s)/scale)),y=Math.Max(0,(int)Math.Round((head.Y-3*s)/scale));
-            if(x+w>img.Width+0.025*w||y+h>img.Height+.025*h)continue;
-            var frame=new Rect(x,y,Math.Min(w,img.Width-x),Math.Min(h,img.Height-y));
-            var lay=new Layout(Screen.Round,frame,gear);
-            if (White(img,lay.Field(63,6,103,24))<.035 || !HasEdges(img,lay.Field(21,331,185,32)))continue;
+            double s = head.Width / 222d;
+            int w = (int)Math.Round(228 * s / scale), h = (int)Math.Round(407 * s / scale);
+            int x = Math.Max(0, (int)Math.Round((head.X - 3 * s) / scale)), y = Math.Max(0, (int)Math.Round((head.Y - 3 * s) / scale));
+            if (x + w > img.Width + 0.025 * w || y + h > img.Height + .025 * h) continue;
+            var frame = new Rect(x, y, Math.Min(w, img.Width - x), Math.Min(h, img.Height - y));
+            var lay = new Layout(Screen.Round, frame, gear);
+            if (White(img, lay.Field(63, 6, 103, 24)) < .035 || !HasEdges(img, lay.Field(21, 331, 185, 32))) continue;
             // Yellow RATE chip and red BREAK chip. These stay in the middle even when the lead changes.
-            if(!HasChip(img,lay.Field(89,341,50,20),false)||!HasChip(img,lay.Field(88,374,52,23),true))continue;
-            return lay with { Gear=gear!=0?gear:LocateGear(small) };
+            if (!HasChip(img, lay.Field(89, 341, 50, 20), false) || !HasChip(img, lay.Field(88, 374, 52, 23), true)) continue;
+            return lay with { Gear = g };
         }
-        int g=gear!=0?gear:LocateGear(small);
         // Freestyle selection has a bright cyan highlight on the right, jacket and difficulty tabs on the left.
-        if(img.Width>=img.Height)
-        foreach(var game in Frames(img))
-        {
-            if(White(img,game.Field(95,224,85,88,true))<=.055||White(img,game.Field(100,34,75,94,true))>=.08)continue;
-            using var stripe=new Mat(img,game.Field(80,217,740,86,true));
-            using var vivid=stripe.CvtColor(ColorConversionCodes.BGR2HSV);
-            using var mask=new Mat();
-            Cv2.InRange(vivid,new Scalar(0,107,122),new Scalar(180,255,255),mask);
-            if(Cv2.CountNonZero(mask)>stripe.Total()*.15)return game with{Kind=Screen.Select};
-        }
-        return new Layout(Screen.Other,new Rect(0,0,img.Width,img.Height),g);
+        if (img.Width >= img.Height)
+            foreach (var game in Frames(img))
+            {
+                if (White(img, game.Field(95, 224, 85, 88, true)) <= .055 || White(img, game.Field(100, 34, 75, 94, true)) >= .08) continue;
+                using var stripe = new Mat(img, game.Field(80, 217, 740, 86, true));
+                using var vivid = stripe.CvtColor(ColorConversionCodes.BGR2HSV);
+                using var mask = new Mat();
+                Cv2.InRange(vivid, new Scalar(0, 107, 122), new Scalar(180, 255, 255), mask);
+                if (Cv2.CountNonZero(mask) > stripe.Total() * .15) return game with { Kind = Screen.Select };
+            }
+        return new Layout(Screen.Other, new Rect(0, 0, img.Width, img.Height), g);
     }
-    static bool HasChip(Mat img,Rect r,bool red)
+    static bool HasChip(Mat img, Rect r, bool red)
     {
-        if(!Inside(img,r))return false;
-        using var roi=new Mat(img,r);
-        using var mask=new Mat();
-        if (red) Cv2.InRange(roi,new Scalar(0,0,82),new Scalar(140,81,255),mask);
-        else Cv2.InRange(roi,new Scalar(0,120,152),new Scalar(144,255,255),mask);
-        return Cv2.CountNonZero(mask)>roi.Total()*.055;
+        if (!Inside(img, r)) return false;
+        using var roi = new Mat(img, r);
+        using var mask = new Mat();
+        if (red) Cv2.InRange(roi, new Scalar(0, 0, 82), new Scalar(140, 81, 255), mask);
+        else Cv2.InRange(roi, new Scalar(0, 120, 152), new Scalar(144, 255, 255), mask);
+        return Cv2.CountNonZero(mask) > roi.Total() * .055;
     }
     // Search for two long vertical lane edges with a common horizontal judgement line in the lower third.
     internal static int LocateGear(Mat small)
     {
-        int w=small.Width,h=small.Height;
-        if (w<h) return 0;
-        using var grey=new Mat();
-        Cv2.CvtColor(small,grey,ColorConversionCodes.BGR2GRAY);
-        using var grad=new Mat();
-        Cv2.Sobel(grey,grad,MatType.CV_16S,1,0);
-        Cv2.ConvertScaleAbs(grad,grad);
-        Cv2.Threshold(grad,grad,100,255,ThresholdTypes.Binary);
-        using var sums=new Mat();
-        Cv2.Reduce(grad,sums,ReduceDimension.Row,ReduceTypes.Avg,MatType.CV_32F);
-        var peaks=Enumerable.Range(0,w).Where(x=>sums.At<float>(0,x)>70).OrderByDescending(x=>sums.At<float>(0,x)).Take(32).ToList();
-        if(peaks.Count<2)return 0;
-        Cv2.Sobel(grey,grad,MatType.CV_16S,0,1);
-        Cv2.ConvertScaleAbs(grad,grad);
-        double best=0;
-        int result=0;
-        foreach(int a in peaks)foreach(int b in peaks)
+        int w = small.Width, h = small.Height;
+        if (w < h) return 0;
+        using var grey = new Mat();
+        Cv2.CvtColor(small, grey, ColorConversionCodes.BGR2GRAY);
+        using var grad = new Mat();
+        Cv2.Sobel(grey, grad, MatType.CV_16S, 1, 0);
+        Cv2.ConvertScaleAbs(grad, grad);
+        Cv2.Threshold(grad, grad, 100, 255, ThresholdTypes.Binary);
+        using var sums = new Mat();
+        Cv2.Reduce(grad, sums, ReduceDimension.Row, ReduceTypes.Avg, MatType.CV_32F);
+        var peaks = Enumerable.Range(0, w).Where(x => sums.At<float>(0, x) > 70).OrderByDescending(x => sums.At<float>(0, x)).Take(32).ToList();
+        if (peaks.Count < 2) return 0;
+        Cv2.Sobel(grey, grad, MatType.CV_16S, 0, 1);
+        Cv2.ConvertScaleAbs(grad, grad);
+        double best = 0;
+        int result = 0;
+        foreach (int a in peaks) foreach (int b in peaks)
         {
-            if(b-a<h*.26||b-a>h*.78)continue;
-            using var box=new Mat(grad,new Rect(a,h*2/3,b-a,h/4));
-            using var rows=new Mat();
-            Cv2.Reduce(box,rows,ReduceDimension.Column,ReduceTypes.Avg,MatType.CV_32F);
-            Cv2.MinMaxLoc(rows,out double _,out double edge);
-            var rank=sums.At<float>(0,a)+sums.At<float>(0,b)+edge;
-            if(edge<90 || rank<=best)continue;
-            best=rank;
-            var mid=(a+b)/2d/w;
-            result=mid<.365?1:mid>.635?3:2;
+            if (b - a < h * .26 || b - a > h * .78) continue;
+            using var box = new Mat(grad, new Rect(a, h * 2 / 3, b - a, h / 4));
+            using var rows = new Mat();
+            Cv2.Reduce(box, rows, ReduceDimension.Column, ReduceTypes.Avg, MatType.CV_32F);
+            Cv2.MinMaxLoc(rows, out double _, out double edge);
+            var rank = sums.At<float>(0, a) + sums.At<float>(0, b) + edge;
+            if (edge < 90 || rank <= best) continue;
+            best = rank;
+            var mid = (a + b) / 2d / w;
+            result = mid < .365 ? 1 : mid > .635 ? 3 : 2;
         }
         return result;
     }

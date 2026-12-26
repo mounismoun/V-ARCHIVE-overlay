@@ -19,6 +19,8 @@ src/Data/songs.json
 *.jpeg
 *.jpg
 *.png
+!docs/vtrack-history.png
+!docs/vtrack-overlay.png
 *.bmp
 *.webp
 *.sqlite*

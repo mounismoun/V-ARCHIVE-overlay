@@ -6,60 +6,66 @@ namespace VTrack.Capture;
 internal static class Desktop
 {
     [StructLayout(LayoutKind.Sequential)]
-    struct Bounds { public int L,T,R,B; }
+    struct Bounds { public int L, T, R, B; }
     [StructLayout(LayoutKind.Sequential)]
-    struct XY { public int X,Y; }
-    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd,out Bounds rect);
-    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd,ref XY point);
+    struct XY { public int X, Y; }
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out Bounds rect);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref XY point);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
-    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attr,out Bounds rect,int size);
-    [DllImport("user32.dll",EntryPoint="GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd,int index);
-    [DllImport("user32.dll",EntryPoint="SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr hwnd,int index,IntPtr value);
-    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int width,int height,uint flags);
-    [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mods,uint key);
-    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, in int value, int size);
+    public static void DarkTitle(IntPtr hwnd)
+    {
+        int yes = 1;
+        if (DwmSetWindowAttribute(hwnd, 20, in yes, 4) != 0) DwmSetWindowAttribute(hwnd, 19, in yes, 4);
+    }
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out Bounds rect, int size);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint key);
+    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     public static void Transparent(IntPtr hwnd)
     {
-        const long transparent=0x20, tool=0x80, noActivate=0x08000000, layered=0x80000;
-        SetWindowLongPtr(hwnd,-20,(IntPtr)(GetWindowLongPtr(hwnd,-20).ToInt64()|transparent|tool|noActivate|layered));
+        const long transparent = 0x20, tool = 0x80, noActivate = 0x08000000, layered = 0x80000;
+        SetWindowLongPtr(hwnd, -20, (IntPtr)(GetWindowLongPtr(hwnd, -20).ToInt64() | transparent | tool | noActivate | layered));
     }
     public static IntPtr FindGame()
     {
-        IntPtr found=0;
-        foreach(var process in Process.GetProcessesByName("DJMAX RESPECT V"))
+        IntPtr found = 0;
+        foreach (var process in Process.GetProcessesByName("DJMAX RESPECT V"))
         {
-            using(process)
-            try
-            {
-                var hwnd=process.MainWindowHandle;
-                if(hwnd!=IntPtr.Zero&&IsWindowVisible(hwnd))found=hwnd;
-            }
-            catch(InvalidOperationException){}
+            using (process)
+                try
+                {
+                    var hwnd = process.MainWindowHandle;
+                    if (hwnd != IntPtr.Zero && IsWindowVisible(hwnd)) found = hwnd;
+                }
+                catch (InvalidOperationException) { }
         }
         return found;
     }
     public static Rect Client(IntPtr hwnd)
     {
-        XY pt=default;
-        if(hwnd==0||IsIconic(hwnd)||!GetClientRect(hwnd,out var r)||!ClientToScreen(hwnd,ref pt))return default;
-        return new Rect(pt.X,pt.Y,r.R-r.L,r.B-r.T);
+        XY pt = default;
+        if (hwnd == 0 || IsIconic(hwnd) || !GetClientRect(hwnd, out var r) || !ClientToScreen(hwnd, ref pt)) return default;
+        return new Rect(pt.X, pt.Y, r.R - r.L, r.B - r.T);
     }
-    public static Rect Crop(IntPtr hwnd,int width,int height)
+    public static Rect Crop(IntPtr hwnd, int width, int height)
     {
-        var client=Client(hwnd);
-        if(client.Width<120 || client.Height<120)return default;
-        if(width==client.Width && height==client.Height)return new Rect(0,0,width,height);
-        if(DwmGetWindowAttribute(hwnd,9,out var f,Marshal.SizeOf<Bounds>())==0)
+        var client = Client(hwnd);
+        if (client.Width < 120 || client.Height < 120) return default;
+        if (width == client.Width && height == client.Height) return new Rect(0, 0, width, height);
+        if (DwmGetWindowAttribute(hwnd, 9, out var f, Marshal.SizeOf<Bounds>()) == 0)
         {
-            int x=client.Left-f.L, y=client.Top-f.T;
-            if(x>=0&&y>=0&&x+client.Width<=width+2&&y+client.Height<=height+2)
-                return new Rect(x,y,Math.Min(client.Width,width-x),Math.Min(client.Height,height-y));
+            int x = client.Left - f.L, y = client.Top - f.T;
+            if (x >= 0 && y >= 0 && x + client.Width <= width + 2 && y + client.Height <= height + 2)
+                return new Rect(x, y, Math.Min(client.Width, width - x), Math.Min(client.Height, height - y));
         }
-        if(Math.Abs(width-client.Width)<3 && Math.Abs(height-client.Height)<3)return new Rect(0,0,width,height);
+        if (Math.Abs(width - client.Width) < 3 && Math.Abs(height - client.Height) < 3) return new Rect(0, 0, width, height);
         return default;
     }
 }
