@@ -68,7 +68,14 @@ internal static partial class Program
         }
         Check(w.B6.IsChecked == true && s.Settings.Buttons.SequenceEqual(new[] { 6 }), "sync filters apply immediately and keep at least one button");
         w.ScanTab.IsChecked = true;
+        Check(w.DetectNick.IsChecked == true && w.GameNick.IsReadOnly, "detect name initially");
+        w.AcceptProfileName("Player1");
+        Check(w.GameNick.Text == "Player1" && s.Settings is { GameNick: "Player1", ReadProfile: true }, "persist detected identity");
         Render(root, folder, "scan");
+        w.DetectNick.IsChecked = false;
+        w.DetectNick.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        w.AcceptProfileName("Other");
+        Check(!w.GameNick.IsReadOnly && s.Settings.GameNick == "Player1" && !s.Settings.ReadProfile, "manual override wins");
         var edit = new RecordWindow(db, s, s.Settings, "ui", s.Get(record.Id));
         edit.WindowStartupLocation = WindowStartupLocation.Manual; edit.Left = -14000; edit.Top = -14000;
         edit.Dispatcher.BeginInvoke(new Action(() =>

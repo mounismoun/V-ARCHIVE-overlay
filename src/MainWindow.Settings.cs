@@ -14,6 +14,8 @@ public partial class MainWindow
         Gear.SelectedIndex = p.Gear; Side.SelectedIndex = p.Side; Corner.SelectedIndex = p.Corner;
         Zoom.Value = p.Scale; Alpha.Value = p.Opacity;
         GameNick.Text = p.GameNick;
+        DetectNick.IsChecked = p.ReadProfile;
+        ShowNickMode();
         OverlayOn.IsChecked = p.ShowOverlay;
         AvoidGear.IsChecked = p.AvoidGear;
         StartOn.IsChecked = p.AutoStart;
@@ -42,6 +44,24 @@ public partial class MainWindow
     }
     void ZoomLabel() { ScaleText.Text = $"{Zoom.Value:0}%"; OpacityText.Text = $"{Alpha.Value:0}%"; }
     void SaveSettings(Preferences p) { store.Settings = p; preferences = p; }
+    void ShowNickMode()
+    {
+        GameNick.IsReadOnly = preferences.ReadProfile;
+        GameNickHint.Text = !preferences.ReadProfile ? "게임에 표시되는 이름을 직접 입력하세요." :
+            preferences.GameNick.Length == 0 ? "프리스타일 선곡 또는 온라인 메뉴에서 프로필을 기다립니다." :
+            "직접 수정하려면 자동 인식을 끄세요.";
+    }
+    internal void AcceptProfileName(string name)
+    {
+        var next = preferences.WithProfileName(name);
+        if (next == preferences || !SettingsPage.IsEnabled) return;
+        bool disabled = preferences.AutoOpen;
+        SaveSettings(next);
+        GameNick.Text = next.GameNick;
+        ShowNickMode();
+        LinkLabels();
+        Notify($"DJMAX 닉네임 인식 · {next.GameNick}" + (disabled ? "   ·   오픈 매치 자동 업로드를 껐습니다." : ""));
+    }
     void SimpleSettingChanged(object sender, RoutedEventArgs e)
     {
         if (!ready || changing || closing) return;
@@ -51,7 +71,8 @@ public partial class MainWindow
             Gear = Math.Max(0, Gear.SelectedIndex),
             Side = Math.Max(0, Side.SelectedIndex),
             GameNick = GameNick.Text.Trim(),
-            AutoOpen = preferences.AutoOpen && preferences.GameNick == GameNick.Text.Trim(),
+            AutoGameNick = DetectNick.IsChecked == true,
+            AutoOpen = preferences.AutoOpen && preferences.GameNick == GameNick.Text.Trim() && sender != DetectNick,
             Corner = Math.Max(0, Corner.SelectedIndex),
             Scale = (int)Zoom.Value,
             Opacity = (int)Alpha.Value,
@@ -60,7 +81,7 @@ public partial class MainWindow
             AvoidGear = AvoidGear.IsChecked == true,
             AutoStart = StartOn.IsChecked == true
         });
-        if (sender == GameNick || sender == Side) LinkLabels();
+        if (sender == GameNick || sender == DetectNick || sender == Side) { ShowNickMode(); LinkLabels(); }
         ZoomLabel();
     }
     void ApplyRecognition(object sender, RoutedEventArgs e) { SimpleSettingChanged(sender, e); Notify("인식 설정을 저장했습니다."); }

@@ -87,6 +87,12 @@ internal record Preferences
     public string Nick { get; init; } = "";
     public int? UserNo { get; init; }
     public string GameNick { get; init; } = "";
+    // Older versions only had manual entry. Keep any existing value pinned.
+    public bool? AutoGameNick { get; init; }
+    [JsonIgnore] public bool ReadProfile => AutoGameNick ?? string.IsNullOrWhiteSpace(GameNick);
+    public Preferences WithProfileName(string name) =>
+        !ReadProfile || string.IsNullOrWhiteSpace(name) || GameNick.Equals(name, StringComparison.OrdinalIgnoreCase)
+        ? this : this with { GameNick = name, AutoGameNick = true, AutoOpen = false };
     public int Gear { get; init; }
     public int Side { get; init; }
     public bool AutoUpload { get; init; }

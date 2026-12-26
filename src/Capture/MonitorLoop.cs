@@ -5,7 +5,8 @@ using VTrack.Recognition;
 namespace VTrack.Capture;
 
 internal sealed record Feed(IntPtr Hwnd, string Message, int Width = 0, int Height = 0, Layout Layout = default,
-    Analysis? Scan = null, BitmapSource? Preview = null, long TimeMs = 0, bool Manual = false, bool Settled = false, bool MissingRoundData = false);
+    Analysis? Scan = null, BitmapSource? Preview = null, long TimeMs = 0, bool Manual = false, bool Settled = false, bool MissingRoundData = false,
+    string? DetectedNick = null);
 
 internal sealed class MonitorLoop : IDisposable
 {
@@ -62,11 +63,13 @@ internal sealed class MonitorLoop : IDisposable
         GameCapture? capture = null;
         Recognition.Tracker tracker = new();
         GearFilter gears = new();
+        ProfileReader reader = new();
         IntPtr game = 0;
         var clock = Stopwatch.StartNew();
         string lastState = "";
         void Pause(string state)
         {
+            reader.Reset();
             if (lastState == state) return;
             lastState = state;
             update(new Feed(game, state));
@@ -89,11 +92,11 @@ internal sealed class MonitorLoop : IDisposable
                     var cfg = settings();
                     if (profile != cfg.Profile)
                     {
-                        tracker = new(); profile = cfg.Profile;
+                        tracker = new(); reader.Reset(); profile = cfg.Profile;
                     }
                     if (cfg.Gear != lastGear || cfg.Side != lastSide || cfg.GameNick != lastNick)
                     {
-                        tracker.ResetVotes(); gears = new(); lastGear = cfg.Gear; lastSide = cfg.Side; lastNick = cfg.GameNick;
+                        tracker.ResetVotes(); reader.Reset(); gears = new(); lastGear = cfg.Gear; lastSide = cfg.Side; lastNick = cfg.GameNick;
                     }
                     if (game == 0 || !Desktop.IsWindow(game) || capture?.Closed == true)
                     {
@@ -116,7 +119,7 @@ internal sealed class MonitorLoop : IDisposable
                     }
                     using var frame = capture.Next();
                     var now = clock.ElapsedMilliseconds;
-                    if (generation != capture.Revision) { tracker.ResetVotes(); generation = capture.Revision; }
+                    if (generation != capture.Revision) { tracker.ResetVotes(); reader.Reset(); generation = capture.Revision; }
                     if (frame == null)
                     {
                         delay = 110;
@@ -155,13 +158,22 @@ internal sealed class MonitorLoop : IDisposable
                         if (layout.Kind == Screen.Round) { phase = "대전 · 라운드 추적 중"; delay = 105; }
                         else { delay = tracker.Settled ? 340 : 105; phase = tracker.Settled ? "결과 확인 완료" : $"{layout.Label} · 확인 중"; }
                     }
-                    if (ct.IsCancellationRequested || settings() != cfg || foreground() != game) continue;
+                    MenuProfile? card = null;
+                    bool readName = cfg.ReadProfile && !force && layout.Kind is Screen.Select or Screen.Other;
+                    if (readName && reader.Due(now))
+                    {
+                        lock (ocrGate) card = analyzer.ReadMenu(frame);
+                    }
+                    if (ct.IsCancellationRequested || settings() != cfg || foreground() != game) { reader.Reset(); continue; }
                     if (force && a == null) a = new Analysis(layout, null, [], "보이는 영역에서 지원하는 결과를 찾지 못했습니다.");
                     var currentSize = Desktop.Client(game);
                     if (Math.Abs(currentSize.Width - frame.Width) > 2 || Math.Abs(currentSize.Height - frame.Height) > 2)
                     {
-                        tracker.ResetVotes(); delay = 95; continue;
+                        tracker.ResetVotes(); reader.Reset(); delay = 95; continue;
                     }
+                    string? detected = null;
+                    if (!readName) reader.Reset();
+                    else if (reader.Due(now)) detected = reader.Observe(card, cfg.GameNick, now);
                     var actions = layout.Kind == Screen.MatchResult
                         ? tracker.ObserveSummary(layout, a?.Rounds ?? [], now, force)
                         : tracker.Observe(layout, a?.Result, now, force);
@@ -175,7 +187,7 @@ internal sealed class MonitorLoop : IDisposable
                     }
                     lastState = "";
                     if (tracker.MissingRoundData) phase = "대전 종료 · 경기 중 RATE 미확인";
-                    update(new Feed(game, phase, frame.Width, frame.Height, layout, a, preview, clock.ElapsedMilliseconds - now, force, tracker.Settled, tracker.MissingRoundData));
+                    update(new Feed(game, phase, frame.Width, frame.Height, layout, a, preview, clock.ElapsedMilliseconds - now, force, tracker.Settled, tracker.MissingRoundData, detected));
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
                 catch (Exception ex)

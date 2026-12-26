@@ -115,6 +115,7 @@ internal static partial class Program
         Check(end.Observe(battle, final with { Round = 2 }, 1100).Count == 0, "avoid duplicate when round changes");
         Check(end.Flush()?.Round == 2, "pending round");
         MatchChecks(sample);
+        ProfileChecks();
         Transactions(sample, db).GetAwaiter().GetResult();
         Console.WriteLine($"PASS {assertions} core, persistence, API and state checks. External calls: 0");
     }

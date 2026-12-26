@@ -55,7 +55,7 @@ internal static class LayoutFinder
     }
 
     // Try centered 16:9, native, and edge-anchored side panels. Each candidate must pass independent visual checks.
-    private static IEnumerable<Layout> Frames(Mat img)
+    internal static IEnumerable<Layout> Frames(Mat img, bool borders = true)
     {
         int w = img.Width, h = img.Height;
         int vw = Math.Min(w, (int)Math.Round(h * 16d / 9)), vh = Math.Min(h, (int)Math.Round(w * 9d / 16));
@@ -65,6 +65,7 @@ internal static class LayoutFinder
         if (x > 1) yield return fit with { Edge = x };
         if (y > 1) yield return fit with { Frame = new Rect(0, 0, vw, vh) };
         if (x != 0 || y != 0) yield return new Layout(Screen.Freestyle, new Rect(0, 0, w, h), 0);
+        if (!borders) yield break;
         // Extra borders, including boxed stream/screenshot crops.
         using var small = new Mat();
         Cv2.Resize(img, small, new Size(320, 180));
@@ -85,7 +86,7 @@ internal static class LayoutFinder
         return Cv2.CountNonZero(mask) / (double)roi.Total();
     }
     internal static bool Inside(Mat img, Rect r) => r.X >= 0 && r.Y >= 0 && r.Width > 0 && r.Height > 0 && r.Right <= img.Width && r.Bottom <= img.Height;
-    static bool HasEdges(Mat img, Rect rect)
+    internal static bool HasEdges(Mat img, Rect rect)
     {
         if (!Inside(img, rect)) return false;
         using var roi = new Mat(img, rect);

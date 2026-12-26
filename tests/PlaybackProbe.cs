@@ -14,7 +14,7 @@ namespace VTrack.Tests;
 // Window -> D3D11 -> OCR -> stability gate -> SQLite -> HUD. Entirely local, no game process or credentials.
 internal static class PlaybackProbe
 {
-    public static int Run(string result, string select, bool open = false)
+    public static int Run(string result, string select, bool open = false, string? expectedNick = null)
     {
         var app = new App { TestHost = true }; app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var source = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(result))) };
@@ -25,8 +25,8 @@ internal static class PlaybackProbe
             ShowActivated = false,
             Left = SystemParameters.WorkArea.Left + 20,
             Top = SystemParameters.WorkArea.Top + 25,
-            Width = 960,
-            Height = 540,
+            Width = expectedNick == null ? 960 : 1280,
+            Height = expectedNick == null ? 540 : 720,
             ResizeMode = ResizeMode.NoResize,
             ShowInTaskbar = false,
             Content = source
@@ -50,6 +50,7 @@ internal static class PlaybackProbe
             {
                 if (f.Message != last) Console.WriteLine($"{time.ElapsedMilliseconds} {f.Message} {f.Width}x{f.Height} {f.TimeMs}ms");
                 last = f.Message;
+                if (expectedNick != null && f.DetectedNick == expectedNick) done.TrySetResult();
                 if (f.Layout.Kind == Screen.Select) Interlocked.Increment(ref selected);
             }, p =>
             {
@@ -57,13 +58,20 @@ internal static class PlaybackProbe
                     !p.Trusted || !p.Complete(db)) throw new InvalidOperationException("Unexpected result");
                 store.Save(p, db, open, false);
                 Console.WriteLine($"SAVE {p.Name} {p.Button} {p.Judge} {p.Rate} MC={p.Mc}");
-                if (Interlocked.Increment(ref saves) == 1) done.TrySetResult();
+                if (Interlocked.Increment(ref saves) == 1 && expectedNick == null) done.TrySetResult();
             }, () => handle, () => handle);
             animator.Start();
             var monitor = Task.Run(() => loop.Run(cts.Token));
             try
             {
                 await done.Task.WaitAsync(TimeSpan.FromSeconds(9));
+                if (expectedNick != null)
+                {
+                    if (saves != 0) throw new Exception("menu created a play");
+                    Console.WriteLine("PASS WGC, menu name detected, no play saved");
+                    exit = 0;
+                    return;
+                }
                 var recent = store.Recent(0, open);
                 hud.Populate(recent[0]);
                 var hudBounds = Desktop.Client(handle);

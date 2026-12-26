@@ -14,6 +14,8 @@ internal static partial class Program
         if (args[0] == "--open-playback") return PlaybackProbe.Run(args[1], args[2], true);
         if (args[0] == "--gear") return GearCases(args[1], args[2]);
         if (args[0] == "--online") return Online(args[1], args[2], args[3]);
+        if (args[0] == "--menus") return Menus(args[1], args[2], args[3]);
+        if (args[0] == "--menu-playback") return PlaybackProbe.Run(args[2], args[2], expectedNick: args[1]);
         if (args[0] == "--ui") { UI(args.ElementAtOrDefault(1)); return 0; }
         if (args[0] == "--public")
         {

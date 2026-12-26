@@ -185,6 +185,7 @@ public partial class MainWindow : Window
         {
             if (!IsRunning || closing) return;
             feed = f;
+            if (f.DetectedNick != null) AcceptProfileName(f.DetectedNick);
             if (result.Observe(f, Environment.TickCount64)) RenderHud();
             Status.Text = f.Width > 0 ? $"{f.Message}    ·    {f.Width} × {f.Height}" + (f.Layout.Gear == 0 ? "" : $"    ·    기어 {GearLabel(f.Layout.Gear)}") : f.Message;
             StatusDot.Fill = f.Width > 0 ? Row.Mint : Row.Gold;

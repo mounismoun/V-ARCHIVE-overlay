@@ -145,7 +145,9 @@
         <TextBlock Text="대전에서 내 기록 위치" Style="{StaticResource Field}"/>
         <ComboBox Name="Side" SelectionChanged="SimpleSettingChanged"/>
         <TextBlock Text="DJMAX 게임 닉네임" Style="{StaticResource Field}"/>
+        <CheckBox Name="DetectNick" Content="메뉴에서 자동 인식" Click="SimpleSettingChanged" Margin="0,3,0,7"/>
         <TextBox Name="GameNick" MaxLength="48" LostFocus="SimpleSettingChanged"/>
+        <TextBlock Name="GameNickHint" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,6,0,0"/>
         <Button Content="인식 설정 적용" Click="ApplyRecognition" Margin="0,14,0,0"/>
         <TextBlock Text="기어 위치와 내 기록이 표시되는 열은 서로 다를 수 있습니다." Style="{StaticResource Field}"/>
        </StackPanel>
