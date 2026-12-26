@@ -41,6 +41,13 @@ internal sealed class ResultStatus
             Clear(); Phase = "인식 실패"; until = now + 6000; return true;
         }
         if (frame.Settled) { misses = 0; return false; }
+        if (frame.Retrying > 0)
+        {
+            Clear(); Candidate = frame.Scan?.Result;
+            Phase = $"재확인 {frame.Retrying}/{JacketRetry.Limit}";
+            until = now + 2500;
+            return true;
+        }
         if (frame.Scan?.Result is { HasReading: true } p)
         {
             bool round = frame.Layout.Kind == Screen.Round && !p.Ended;

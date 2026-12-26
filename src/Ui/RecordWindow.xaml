@@ -2,10 +2,13 @@
  Title="플레이 확인" Style="{StaticResource Shell}" WindowStartupLocation="CenterOwner" Width="660" Height="735" MinWidth="580" MinHeight="500" ShowInTaskbar="False">
  <Grid Margin="24,18">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <StackPanel Margin="0,0,0,12">
+  <DockPanel Margin="0,0,0,12">
+   <Image x:Name="DetailJacket" Style="{StaticResource Jacket}" Width="62" Height="62" Margin="0,0,14,0"/>
+   <StackPanel>
     <TextBlock Name="Heading" FontSize="23" FontWeight="Bold"/>
     <TextBlock Name="Explanation" Style="{StaticResource Hint}" Foreground="{StaticResource Gold}" Margin="0,6,0,0"/>
-  </StackPanel>
+   </StackPanel>
+  </DockPanel>
   <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
    <StackPanel Margin="0,0,9,0">
     <Expander Name="ImageSection" Foreground="{StaticResource Mint}" Header="인식 영역 확인" Margin="0,8" Visibility="Collapsed"><Image Name="Sheet" Stretch="Uniform" Margin="0,8,0,0"/></Expander>
@@ -22,6 +25,12 @@
       <TextBlock Text="곡명 또는 작곡가 검색" Style="{StaticResource Field}"/>
       <TextBox x:Name="Query" TextChanged="FindSong"/>
       <ComboBox Name="SongList" SelectionChanged="Changed" Margin="0,7,0,0"/>
+      <Button Name="UseJacket" Visibility="Collapsed" Click="ChooseJacket" Margin="0,8,0,0">
+       <DockPanel>
+        <Image Name="AlternateJacket" Style="{StaticResource Jacket}" Width="34" Height="34" Margin="0,0,10,0"/>
+        <TextBlock Name="AlternateName" TextTrimming="CharacterEllipsis"/>
+       </DockPanel>
+      </Button>
      </StackPanel>
      <TextBlock Name="SongText" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,12,0,0"/>
      <UniformGrid Rows="1">

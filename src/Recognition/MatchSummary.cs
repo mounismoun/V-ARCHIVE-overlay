@@ -40,7 +40,16 @@ internal sealed partial class Analyzer
             Cv2.BitwiseNot(songBox, white);
             using var title = TrimInk(white, 134, 4);
             var names = new[] { Ko.Read(title), En.Read(title), En.Read(songBox) };
-            var song = names.Select(read => catalog.Resolve(read.Text)).Where(m => m.Song != null).OrderByDescending(m => m.Exact).FirstOrDefault().Song;
+            var text = names.Select(read => catalog.Resolve(read.Text)).Where(m => m.Song != null).OrderByDescending(m => m.Exact).FirstOrDefault();
+            using var cover = Crop("JACKET", 100, 74, 120, 120);
+            var identified = Identify((text.Song, names[0].Text, text.Exact), cover, catalog);
+            if (identified.Jacket == null && catalog.Jackets?.Count > 0)
+            {
+                boxes.RemoveAt(boxes.Count - 1);
+                using var inset = Crop("JACKET", 101, 78, 117, 117);
+                identified = Identify((text.Song, names[0].Text, text.Exact), inset, catalog);
+            }
+            var song = identified.Song;
             var button = Button(key).Value;
             var pattern = Pattern(diff).Value;
             var leftRaw = Number(first, 7);
@@ -55,7 +64,8 @@ internal sealed partial class Analyzer
             {
                 Profile = prefs.Profile, Round = n, Side = side, Title = song.Title, Name = song.Name,
                 Button = button, Pattern = pattern, Left = left, Right = right, Rate = own?.Rate,
-                Raw = own?.Raw, Ended = true, Reason = "대전 결과 · 본인 열, 정확도, 판정, MC 확인"
+                Jacket = identified.Jacket,
+                Raw = own?.Raw, Ended = true, Reason = identified.Issue ?? "대전 결과 · 본인 열, 정확도, 판정, MC 확인"
             });
         }
         return new(layout, rows.LastOrDefault(), boxes, string.Join(" / ", rows.Select(r => $"R{r.Round} {r.Name} {r.Left?.Raw} · {r.Right?.Raw}")), rows);

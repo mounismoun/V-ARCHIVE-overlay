@@ -16,7 +16,16 @@ internal sealed partial class Analyzer
         }
         using var line = Field("SONG", 1030, 16, 760, 50);
         using var artist = Field("ARTIST", 1030, 63, 725, 34);
-        var song = FindSong(line, artist, catalog);
+        using var cover = Field("JACKET", 940, 19, 80, 80);
+        var text = FindSong(line, artist, catalog);
+        var song = Identify(text, cover, catalog);
+        if (song.Jacket == null && catalog.Jackets?.Count > 0)
+        {
+            // Older result screens placed the same jacket higher in the header.
+            boxes.RemoveAt(boxes.Count - 1);
+            using var alternate = Field("JACKET", 940, 5, 80, 80);
+            song = Identify(text, alternate, catalog);
+        }
         (SideResult Data, bool Local, bool Certain) Panel(int cx, int header)
         {
             using var score = Field("SCORE", cx - 221, 1002, 439, 96);
@@ -63,11 +72,12 @@ internal sealed partial class Analyzer
         var play = new Play
         {
             Profile = prefs.Profile, OpenMatch = true, MainPanel = group, Ended = true,
+            Jacket = song.Jacket,
             Title = song.Song?.Title, Name = song.Song?.Name ?? song.Label, Judge = "NM",
             Button = own?.Button, Pattern = own?.Pattern, Rate = own?.Rate, Breaks = own?.Breaks,
             Mc = own?.Mc, Raw = own?.Raw, Left = l.Data, Right = r.Data, Side = side,
             Trusted = trusted,
-            Reason = trusted ? "" : side == 0 ? "본인 기록 선택 필요" : named == 0 ? "게임 닉네임과 본인 기록 확인" : "오픈 매치 기록 확인"
+            Reason = song.Issue ?? (trusted ? "" : side == 0 ? "본인 기록 선택 필요" : named == 0 ? "게임 닉네임과 본인 기록 확인" : "오픈 매치 기록 확인")
         };
         return new(layout, play, boxes, $"{play.Name} · {play.ChartLabel} · {Format.Rate(play.Rate)}");
     }

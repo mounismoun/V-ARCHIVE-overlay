@@ -32,6 +32,7 @@ internal sealed partial class Analyzer : IDisposable
         if (layout.Kind == Screen.Round)
         {
             using var header = Field("ROUND", 4, 3, 220, 31);
+            using var cover = Field("JACKET", 8, 38, 41, 41);
             using var title = Field("SONG", 52, 36, 167, 17);
             using var composer = Field("ARTIST", 52, 52, 162, 14);
             using var keys = Field("KEY", 6, 86, 23, 16);
@@ -55,7 +56,7 @@ internal sealed partial class Analyzer : IDisposable
             bool clearGap = n.HasValue && LayoutFinder.White(bgr, layout.Field(85, 160, 59, 18)) > .42 &&
                 gap.Val0 < 16 && gap.Val1 < 16 && gap.Val2 < 16;
             if (j == null && clearGap) j = "NM";
-            var song = FindSong(title, composer, catalog);
+            var song = Identify(FindSong(title, composer, catalog), cover, catalog);
             var (button, buttonOk) = Button(keys);
             var (pattern, patternOk) = Pattern(level);
             var left = new SideResult(Nickname(name1, prefs.GameNick), Rate(rate1).Value, Number(break1, 4));
@@ -73,6 +74,7 @@ internal sealed partial class Analyzer : IDisposable
                 Profile = prefs.Profile,
                 Name = song.Song?.Name ?? song.Label,
                 Title = song.Song?.Title,
+                Jacket = song.Jacket,
                 Button = button,
                 Pattern = pattern,
                 Judge = j,
@@ -85,13 +87,14 @@ internal sealed partial class Analyzer : IDisposable
                 Breaks = own?.Breaks,
                 Mc = own?.Breaks > 0 ? false : end ? true : null,
                 Ended = end,
-                Reason = reason + " 확인 필요"
+                Reason = song.Issue ?? reason + " 확인 필요"
             };
             return new(layout, play, boxes, $"{round.Text} · {song.Label} {play.ChartLabel} · {j1.Text} / {j2.Text} · {left.Nick} {Format.Rate(left.Rate)} / {right.Nick} {Format.Rate(right.Rate)}");
         }
         else
         {
             using var title = Field("SONG", 1031, 16, 755, 49);
+            using var cover = Field("JACKET", 941, 20, 78, 78);
             using var composer = Field("ARTIST", 1030, 63, 725, 34);
             using var keys = Field("KEY", 100, 34, 75, 94, true);
             using var patternBox = Field("PATTERN", 940, 109, 131, 35);
@@ -99,7 +102,7 @@ internal sealed partial class Analyzer : IDisposable
             using var rawBox = Field("SCORE", 1032, 945, 498, 124);
             using var breakBox = Field("BREAK", 1438, 229, 119, 46);
             using var badge = Field("MC", 1340, 632, 132, 154);
-            var song = FindSong(title, composer, catalog);
+            var song = Identify(FindSong(title, composer, catalog), cover, catalog);
             var (button, buttonOk) = Button(keys);
             var (pattern, patternOk) = Pattern(patternBox);
             using var stars = Field("LEVEL", 1083, 111, 540, 32);
@@ -114,7 +117,7 @@ internal sealed partial class Analyzer : IDisposable
             var breaks = RedNumber(breakBox);
             var (mc, badgeOk) = Badge(badge, breaks, acc.Value);
             var reasons = new List<string>();
-            if (song.Song == null || !song.Certain) reasons.Add("곡명");
+            if (song.Song == null || !song.Certain) reasons.Add(song.Issue ?? "곡명");
             if (!buttonOk) reasons.Add("버튼");
             if (!patternOk) reasons.Add("난이도");
             var chart = song.Song?.ChartAt(button, pattern);
@@ -127,6 +130,7 @@ internal sealed partial class Analyzer : IDisposable
                 Profile = prefs.Profile,
                 Name = song.Song?.Name ?? song.Label,
                 Title = song.Song?.Title,
+                Jacket = song.Jacket,
                 Button = button,
                 Pattern = pattern,
                 Judge = "NM",
@@ -183,6 +187,20 @@ internal sealed partial class Analyzer : IDisposable
         if (box.Width == 0) return src.Clone();
         int l = Math.Max(0, box.Left - pad), r = Math.Min(src.Width, box.Right + pad);
         return new Mat(binary ? mask : src, new Rect(l, 0, r - l, src.Height));
+    }
+
+    internal record Identification(Song? Song, string Label, bool Certain, JacketHit? Jacket, string? Issue);
+    internal static Identification Identify((Song? Song, string Label, bool Certain) text, Mat region, Catalog db)
+    {
+        var hit = db.Jackets?.Match(region);
+        if (hit is not { Strong: true } || db.Get(hit.Title) is not { } cover)
+            return new(text.Song, text.Label, text.Certain, null, null);
+        bool agree = text.Song?.Title == cover.Title;
+        bool conflict = text.Song != null && !agree;
+        var jacket = new JacketHit(cover.Title, cover.Name, agree, conflict);
+        string? issue = conflict ? $"곡명 {text.Song!.Name} / 재킷 {cover.Name} 불일치" :
+            !agree ? "재킷 후보 · 곡명 확인" : null;
+        return new(text.Song ?? cover, text.Label, text.Certain && agree, jacket, issue);
     }
 
     (Song? Song, string Label, bool Certain) FindSong(Mat line, Mat artist, Catalog db)

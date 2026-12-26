@@ -61,6 +61,12 @@ public partial class RecordWindow : Window
         Breaks.Text = initial.Breaks?.ToString() ?? "";
         Query.Text = initial.Name;
         Populate(initial.Title);
+        if (initial.Conflict && db.Get(initial.Jacket?.Title) is { } alternate)
+        {
+            AlternateJacket.Source = db.Jackets?.Image(alternate.Title);
+            AlternateName.Text = "재킷 후보 선택   ·   " + alternate.Display;
+            UseJacket.Visibility = Visibility.Visible;
+        }
         Editor.IsEnabled = editing;
         Lookup.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
         SongText.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
@@ -80,6 +86,13 @@ public partial class RecordWindow : Window
         SongList.SelectedItem = id.HasValue ? db.Get(id) : list.Count == 1 ? list[0] : null;
     }
     void FindSong(object sender, RoutedEventArgs e) { if (ready) { Populate(); Update(); } }
+    void ChooseJacket(object sender, RoutedEventArgs e)
+    {
+        if (db.Get(initial.Jacket?.Title) is not { } alternate) return;
+        Query.Text = alternate.Name;
+        Populate(alternate.Title);
+        Update();
+    }
     void ChooseSide(object sender, RoutedEventArgs e)
     {
         if (!ready) return;
@@ -113,6 +126,7 @@ public partial class RecordWindow : Window
         return initial with
         {
             Title = song.Title,
+            Jacket = null,
             Name = song.Name,
             Button = button,
             Pattern = pattern,
@@ -139,6 +153,7 @@ public partial class RecordWindow : Window
     }
     void Update()
     {
+        DetailJacket.Source = db.Jackets?.Image(editing ? (SongList.SelectedItem as Song)?.Title : initial.Title);
         var p = Proposed();
         if (p == null || !p.Complete(db))
         {

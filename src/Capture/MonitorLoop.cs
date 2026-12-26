@@ -6,7 +6,7 @@ namespace VTrack.Capture;
 
 internal sealed record Feed(IntPtr Hwnd, string Message, int Width = 0, int Height = 0, Layout Layout = default,
     Analysis? Scan = null, BitmapSource? Preview = null, long TimeMs = 0, bool Manual = false, bool Settled = false, bool MissingRoundData = false,
-    string? DetectedNick = null);
+    string? DetectedNick = null, int Retrying = 0);
 
 internal sealed class MonitorLoop : IDisposable
 {
@@ -187,7 +187,8 @@ internal sealed class MonitorLoop : IDisposable
                     }
                     lastState = "";
                     if (tracker.MissingRoundData) phase = "대전 종료 · 경기 중 RATE 미확인";
-                    update(new Feed(game, phase, frame.Width, frame.Height, layout, a, preview, clock.ElapsedMilliseconds - now, force, tracker.Settled, tracker.MissingRoundData, detected));
+                    if (tracker.Retrying > 0) phase = $"곡명·재킷 불일치 · 재확인 {tracker.Retrying}/{JacketRetry.Limit}";
+                    update(new Feed(game, phase, frame.Width, frame.Height, layout, a, preview, clock.ElapsedMilliseconds - now, force, tracker.Settled, tracker.MissingRoundData, detected, tracker.Retrying));
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
                 catch (Exception ex)

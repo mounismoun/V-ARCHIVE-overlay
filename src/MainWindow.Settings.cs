@@ -2,6 +2,7 @@ using System.Windows;
 using Microsoft.Win32;
 using VTrack.Archive;
 using VTrack.Storage;
+using VTrack.Recognition;
 namespace VTrack;
 
 public partial class MainWindow
@@ -40,7 +41,7 @@ public partial class MainWindow
         Auto.IsChecked = hasKey && p.AutoUpload;
         AutoOpen.IsEnabled = hasKey && p.AutoUpload;
         AutoOpen.IsChecked = AutoOpen.IsEnabled && p.AutoOpen;
-        SongsInfo.Text = $"곡 사전 {catalog.Songs.Length:N0}곡    ·    이 계정의 기록은 PC에 저장됩니다.";
+        if (jacketWork?.IsCompleted != false) ShowJacketCount();
     }
     void ZoomLabel() { ScaleText.Text = $"{Zoom.Value:0}%"; OpacityText.Text = $"{Alpha.Value:0}%"; }
     void SaveSettings(Preferences p) { store.Settings = p; preferences = p; }
@@ -201,11 +202,50 @@ public partial class MainWindow
         { AutoOpen.IsChecked = false; return; }
         SaveSettings(preferences with { AutoOpen = enable });
     }
-    async void UpdateSongs(object sender, RoutedEventArgs e) => await Exclusive(async ct =>
+    void ShowJacketCount() => SongsInfo.Text = $"곡 사전 {catalog.Songs.Length:N0}곡    ·    재킷 {store.Jackets.Count:N0}장";
+    void UpdateSongs(object sender, RoutedEventArgs e)
     {
-        var data = await api.Songs(ct); store.UpdateSongs(data.Json); catalog = data.Songs;
-        Notify($"곡 사전 {catalog.Songs.Length:N0}곡을 저장했습니다.");
-    });
+        if (jacketWork?.IsCompleted == false) { jacketCancel?.Cancel(); return; }
+        if (test || closing) return;
+        jacketCancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        jacketWork = RefreshJackets(true, jacketCancel.Token);
+    }
+    async Task RefreshJackets(bool download, CancellationToken ct)
+    {
+        UpdateDb.IsEnabled = download;
+        UpdateDb.Content = download ? "갱신 중지" : "재킷 확인 중";
+        SongsInfo.Text = download ? "곡 목록을 불러오는 중" : "저장된 재킷을 확인하는 중";
+        try
+        {
+            if (download)
+            {
+                var data = await api.Songs(ct);
+                ct.ThrowIfCancellationRequested();
+                store.UpdateSongs(data.Json);
+                catalog = new Catalog(data.Songs.Songs, store.Jackets);
+            }
+            var progress = new Progress<JacketProgress>(s =>
+            {
+                if (closing || jacketWork?.IsCompleted != false) return;
+                SongsInfo.Text = $"재킷 {s.Ready:N0} / {s.Total:N0}   ·   새로 저장 {s.Fetched}   ·   실패 {s.Failed}";
+            });
+            var summary = await Task.Run(() => store.Jackets.Load(catalog, download ? api : null, progress, ct), ct);
+            if (download) Notify(summary.Ready == summary.Total ?
+                $"곡 DB 갱신 완료 · 재킷 {summary.Ready}장 중 {summary.Fetched}장 새로 저장" :
+                $"곡 DB 저장 완료 · 재킷 {summary.Total - summary.Ready}장 미수신. 다음 갱신 때 다시 받습니다.");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { Notify("갱신 중지 · 저장한 재킷은 유지합니다."); }
+        catch (Exception ex) { Notify("곡 DB·재킷 갱신 오류 · " + Sync.SafeError(ex)); }
+        finally
+        {
+            jacketCancel?.Dispose(); jacketCancel = null;
+            if (!closing)
+            {
+                UpdateDb.IsEnabled = true; UpdateDb.Content = "곡 DB·재킷 갱신";
+                ShowJacketCount(); RenderData();
+            }
+        }
+    }
     async void ExportClick(object sender, RoutedEventArgs e)
     {
         var dialog = new SaveFileDialog { FileName = $"VTrack-{DateTime.Today:yyyyMMdd}.json", Filter = "내 기록|*.json", AddExtension = true };

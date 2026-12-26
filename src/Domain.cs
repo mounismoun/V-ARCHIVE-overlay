@@ -32,8 +32,10 @@ internal sealed class Catalog
     private readonly Dictionary<string, Song[]> names;
     public static string Bundled => Path.Combine(AppContext.BaseDirectory, "Data", "songs.json");
     public static Catalog Load(string? file = null) => new(Format.Decode<Song[]>(File.ReadAllText(file ?? Bundled)));
-    public Catalog(IEnumerable<Song> songs)
+    public Storage.JacketCache? Jackets { get; }
+    public Catalog(IEnumerable<Song> songs, Storage.JacketCache? jackets = null)
     {
+        Jackets = jackets;
         Songs = songs.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         ids = Songs.ToDictionary(s => s.Title);
         names = Songs.GroupBy(s => Key(s.Name)).ToDictionary(g => g.Key, g => g.ToArray());
@@ -108,6 +110,7 @@ internal record Preferences
     [JsonIgnore] public int Profile => UserNo ?? 0;
 }
 internal record SideResult(string Nick, int? Rate, int? Breaks, int? Button = null, string? Pattern = null, int? Raw = null, bool? Mc = null);
+internal record JacketHit(int Title, string Name, bool Agrees, bool Conflict);
 internal record Play
 {
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
@@ -115,6 +118,10 @@ internal record Play
     public int Profile { get; init; }
     public string Session { get; init; } = "";
     public int? Title { get; init; }
+    public JacketHit? Jacket { get; init; }
+    [JsonIgnore] public bool Conflict => Jacket?.Conflict == true;
+    [JsonIgnore] public string SongCheck => Conflict ? $"곡명 {Name} (#{Title}) / 재킷 {Jacket!.Name} (#{Jacket.Title}) 불일치" :
+        Jacket?.Agrees == true ? "곡명·재킷 일치" : Jacket != null ? "재킷 후보 · 곡명 확인 필요" : "";
     public string Name { get; init; } = "";
     public int? Button { get; init; }
     public string? Pattern { get; init; }
@@ -149,7 +156,7 @@ internal record Play
             && (Title != null || Button != null || Left?.Button != null || Right?.Button != null ||
                 (Judge != null && Left?.Rate != null && Right?.Rate != null))
         : Rate != null && (Title != null || (Button != null && Pattern != null && Raw / 100 == Rate));
-    public bool CanAuto(Preferences cfg) => Trusted && Source == "live" && !Reviewed && Judge == "NM" &&
+    public bool CanAuto(Preferences cfg) => Trusted && !Conflict && Source == "live" && !Reviewed && Judge == "NM" &&
         (!Battle || (OpenMatch && cfg.AutoOpen && Side is 1 or 2 && Raw / 100 == Rate && !string.IsNullOrWhiteSpace(cfg.GameNick)));
     [JsonIgnore] public string ChartLabel => $"{Button?.ToString() ?? "?"}B  {Pattern ?? "?"}  ·  {Format.Judge(Judge)}";
     [JsonIgnore] public string Combo => Rate == 10000 && Mc == true ? "PERFECT PLAY" : Mc == true ? "MAX COMBO" : Breaks.HasValue ? $"BREAK {Breaks}" : Mc == false ? "CLEAR" : "미확인";

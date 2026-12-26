@@ -14,8 +14,10 @@ internal sealed class Store : IDisposable
 {
     readonly SqliteConnection db;
     readonly object gate = new();
+    public JacketCache Jackets { get; }
     public Store(string folder)
     {
+        Jackets = new JacketCache(Path.Combine(folder, "Jackets"));
         Directory.CreateDirectory(folder);
         db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.Combine(folder, "vtrack.db"), Pooling = false }.ToString());
         db.Open();
@@ -60,9 +62,9 @@ internal sealed class Store : IDisposable
     {
         lock (gate)
         {
-            try { if (Read<Song[]>("songs") is { } songs) return new Catalog(songs); }
+            try { if (Read<Song[]>("songs") is { } songs) return new Catalog(songs, Jackets); }
             catch (Exception e) when (e is System.Text.Json.JsonException or ArgumentException) { }
-            return Catalog.Load();
+            return new Catalog(Catalog.Load().Songs, Jackets);
         }
     }
     public SyncInfo? Synced(int profile, int button) { lock (gate) return Read<SyncInfo>($"sync/{profile}/{button}"); }
@@ -149,6 +151,7 @@ internal sealed class Store : IDisposable
     // A play and its job are committed together. The signed-in profile is also part of each uniqueness constraint.
     public LedgerRow? Save(Play p, Catalog catalog, bool review, bool auto, bool replaceReview = false)
     {
+        if (p.Conflict) { review = true; p = p with { Trusted = false, Reason = p.SongCheck }; }
         if (review && !p.HasReading) return null;
         lock (gate)
         {

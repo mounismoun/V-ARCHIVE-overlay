@@ -10,13 +10,27 @@ internal static partial class Program
     {
         Cv2.SetNumThreads(2);
         if (args.Length == 0) { Core(); return 0; }
+        if (args[0] == "--cache-jackets")
+        {
+            using var client = new Archive.Api();
+            var data = client.Songs(default).GetAwaiter().GetResult();
+            var cache = new Storage.JacketCache(args[1]);
+            var status = cache.Load(data.Songs, client, new Progress<Storage.JacketProgress>(s =>
+            {
+                if (s.Ready % 100 == 0 || s.Failed > 0) Console.WriteLine(s);
+            }), default).GetAwaiter().GetResult();
+            Console.WriteLine(status);
+            return status.Ready == status.Total ? 0 : 1;
+        }
         if (args[0] == "--playback") return PlaybackProbe.Run(args[1], args[2]);
+        if (args[0] == "--conflict-playback") return PlaybackProbe.Run(args[1], args[1], conflictingImage: args[2]);
         if (args[0] == "--open-playback") return PlaybackProbe.Run(args[1], args[2], true);
         if (args[0] == "--gear") return GearCases(args[1], args[2]);
         if (args[0] == "--online") return Online(args[1], args[2], args[3]);
         if (args[0] == "--menus") return Menus(args[1], args[2], args[3]);
+        if (args[0] == "--jacket-cases") return JacketCases(args[1], args.Skip(2).ToArray());
         if (args[0] == "--menu-playback") return PlaybackProbe.Run(args[2], args[2], expectedNick: args[1]);
-        if (args[0] == "--ui") { UI(args.ElementAtOrDefault(1)); return 0; }
+        if (args[0] == "--ui") { UI(args.ElementAtOrDefault(1), args.ElementAtOrDefault(2)); return 0; }
         if (args[0] == "--public")
         {
             using var api = new Archive.Api();
@@ -28,6 +42,13 @@ internal static partial class Program
         if (args.FirstOrDefault() == "--window") return WindowProbe.Run(args.ElementAtOrDefault(1));
         using var engine = new Analyzer();
         var db = Catalog.Load();
+        if (args[0] == "--cached-cases")
+        {
+            var jackets = new Storage.JacketCache(args[1]);
+            db = new Catalog(db.Songs, jackets);
+            jackets.Load(db, null, null, default).GetAwaiter().GetResult();
+            return Cases(engine, db, args[2], args.Skip(3).ToArray());
+        }
         if (args[0] == "--cases") return Cases(engine, db, args[1], args.Skip(2).ToArray());
         foreach (string file in args)
         {
@@ -85,7 +106,7 @@ internal static partial class Program
         int errors = 0;
         foreach (var size in sizes.Length > 0 ? sizes : new[] { "original" })
         {
-            int count = 0, trusted = 0, bad = 0;
+            int count = 0, trusted = 0, bad = 0, agreements = 0;
             var watch = Stopwatch.StartNew();
             foreach (var row in File.ReadLines(data))
             {
@@ -116,13 +137,14 @@ internal static partial class Program
                 else if (p?.Battle == true) actual += $"|{p.Round}|{p.Name}|{p.Button}|{p.Pattern}|{p.Judge}|{p.Left?.Rate}|{p.Right?.Rate}|{p.Left?.Breaks}|{p.Right?.Breaks}";
                 else if (p != null) actual += $"|{p.Name}|{p.Button}|{p.Pattern}|{p.Rate}|{p.Breaks}|{p.Mc}";
                 if (p?.Trusted == true) trusted++;
-                if (actual != string.Join("|", fields.Skip(1)) || p is { Battle: false, Trusted: false })
+                if (p?.Jacket?.Agrees == true) agreements++;
+                if (actual != string.Join("|", fields.Skip(1)) || p is { Battle: false, Trusted: false } or { Conflict: true })
                 {
                     Console.WriteLine($"case {count} {actual} {p?.Reason}");
                     errors++; bad++;
                 }
             }
-            Console.WriteLine($"{size} tested={count} auto={trusted} failed={bad} {watch.Elapsed.TotalSeconds:F2}s");
+            Console.WriteLine($"{size} tested={count} auto={trusted} agreements={agreements} failed={bad} {watch.Elapsed.TotalSeconds:F2}s");
         }
         return errors == 0 ? 0 : 1;
     }

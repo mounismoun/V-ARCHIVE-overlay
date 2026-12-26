@@ -31,7 +31,8 @@ public partial class MainWindow : Window
     readonly SemaphoreSlim syncLock = new(1);
     CancellationTokenSource? monitorCancel;
     Task? running, worker;
-    Task? importing;
+    Task? importing, jacketWork;
+    CancellationTokenSource? jacketCancel;
     bool ready, closing, closed, changing, keysActive;
     bool hot8, hot9;
     IntPtr handle;
@@ -51,7 +52,7 @@ public partial class MainWindow : Window
         catalog = store.Songs();
         sync = new(store, api, vault);
         InitializeComponent();
-        overlay = new();
+        overlay = new() { Jackets = store.Jackets };
         loop = new MonitorLoop(() => catalog, () => preferences, OnFrame, OnSave);
         Gear.ItemsSource = new[] { "자동 감지", "왼쪽", "가운데", "오른쪽" };
         Side.ItemsSource = new[] { "닉네임 자동 인식", "왼쪽 기록", "오른쪽 기록" };
@@ -103,6 +104,9 @@ public partial class MainWindow : Window
     {
         if (test) return;
         hudTimer.Start();
+        jacketWork = RefreshJackets(false, lifetime.Token);
+        await jacketWork;
+        if (closing) return;
         if (preferences.AutoStart) await ToggleMonitor();
         worker = Task.Run(() => BackgroundSync(lifetime.Token));
     }
@@ -119,7 +123,7 @@ public partial class MainWindow : Window
         lifetime.Cancel(); monitorCancel?.Cancel();
         try
         {
-            await Task.WhenAll(running ?? Task.CompletedTask, worker ?? Task.CompletedTask, importing ?? Task.CompletedTask);
+            await Task.WhenAll(running ?? Task.CompletedTask, worker ?? Task.CompletedTask, importing ?? Task.CompletedTask, jacketWork ?? Task.CompletedTask);
             await syncLock.WaitAsync();
         }
         catch (OperationCanceledException) { }
@@ -210,6 +214,8 @@ public partial class MainWindow : Window
                 (p.MainPanel ? "" : $"\n오른쪽   {Format.Rate(p.Right?.Rate)}   BREAK {p.Right?.Breaks}") :
                 $"{Format.Rate(p.Rate)}    {p.Combo}\n원점수  {p.Raw?.ToString() ?? "미확인"}") +
                 (p.Trusted ? "" : "\n" + p.Reason);
+            if (f.Retrying > 0) ScanDetail.Text += "\n" + f.Message;
+            else if (!p.Conflict && p.Jacket != null) ScanDetail.Text += "\n" + p.SongCheck;
         }
         if (f.Preview != null) { Preview.Source = f.Preview; NoPreview.Visibility = Visibility.Collapsed; }
     }
@@ -290,6 +296,7 @@ public partial class MainWindow : Window
         ComboCount.Text = sessionPlays.Count(r => r.Play.Mc == true).ToString();
         PlaySummary.Text = $"PERFECT PLAY  {sessionPlays.Count(r => r.Play.Rate == 10000)}     ·     전송 대기  {counts.Pending}     ·     검토  {reviewCount}";
         UserLabel.Text = preferences.Profile == 0 ? "로컬 전용" : $"{preferences.Nick}   ·   " + (preferences.AutoUpload ? "자동 업로드" : "수동 업로드");
+        HeroJacket.Source = store.Jackets.Image(recent.FirstOrDefault()?.Play.Title);
         if (recent.FirstOrDefault() is { } first)
         {
             var row = new Row(first); var p = row.Play;
@@ -316,7 +323,7 @@ public partial class MainWindow : Window
         if (row?.Play.Profile != preferences.Profile) row = null;
         result.Refresh(row, Environment.TickCount64);
         if (previewing && Desktop.GetForegroundWindow() == handle)
-            overlay.Populate(new LedgerRow(new Play { Name = "DIE IN", Button = 6, Pattern = "SC", Judge = "NM", Rate = 9957, Mc = true, Prior = 9942 }, States.Posted, ""), "미리보기");
+            overlay.Populate(new LedgerRow(new Play { Name = "DIE IN", Title = 553, Button = 6, Pattern = "SC", Judge = "NM", Rate = 9957, Mc = true, Prior = 9942 }, States.Posted, ""), "미리보기");
         else overlay.Populate(row, result.Phase, result.Candidate);
     }
     void RenderList()
@@ -330,7 +337,7 @@ public partial class MainWindow : Window
         var rows = store.Recent(preferences.Profile, Reviewing, null, -1)
             .Where(r => !Reviewing || ShowEmpty.IsChecked == true || r.Play.HasReading)
             .Where(r => (!filter.HasValue || r.Play.Button == filter) && r.Play.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
-            .Select(r => new Row(r)).ToList();
+            .Select(r => new Row(r, store.Jackets)).ToList();
         PlayList.ItemsSource = rows;
         ListCount.Text = rows.Count + "건";
         Empty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

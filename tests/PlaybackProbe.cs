@@ -14,7 +14,7 @@ namespace VTrack.Tests;
 // Window -> D3D11 -> OCR -> stability gate -> SQLite -> HUD. Entirely local, no game process or credentials.
 internal static class PlaybackProbe
 {
-    public static int Run(string result, string select, bool open = false, string? expectedNick = null)
+    public static int Run(string result, string select, bool open = false, string? expectedNick = null, string? conflictingImage = null)
     {
         var app = new App { TestHost = true }; app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var source = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(result))) };
@@ -35,8 +35,15 @@ internal static class PlaybackProbe
         animator.Tick += (_, _) => source.Opacity = source.Opacity < 1 ? 1 : .998;
         var hud = new Overlay();
         var pref = new Preferences();
-        var db = Catalog.Load();
-        using var store = new Store(Path.Combine(".test", "playback-" + Guid.NewGuid().ToString("N")));
+        var folder = Path.Combine(".test", "playback-" + Guid.NewGuid().ToString("N"));
+        using var store = new Store(folder);
+        var db = store.Songs();
+        if (conflictingImage != null)
+        {
+            var root = Directory.CreateDirectory(Path.Combine(folder, "Jackets"));
+            File.Copy(conflictingImage, Path.Combine(root.FullName, "0.jpg"));
+            store.Jackets.Load(db, null, null, default).GetAwaiter().GetResult();
+        }
         using var cts = new CancellationTokenSource();
         var time = Stopwatch.StartNew();
         int exit = 1;
@@ -44,16 +51,25 @@ internal static class PlaybackProbe
         {
             var handle = new WindowInteropHelper(field).Handle;
             var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            int saves = 0, selected = 0;
+            int saves = 0, selected = 0, retries = 0;
             string last = "";
             using var loop = new MonitorLoop(() => db, () => pref, f =>
             {
                 if (f.Message != last) Console.WriteLine($"{time.ElapsedMilliseconds} {f.Message} {f.Width}x{f.Height} {f.TimeMs}ms");
                 last = f.Message;
+                if (f.Retrying > 0 && f.Retrying != ++retries) throw new Exception("retry order");
                 if (expectedNick != null && f.DetectedNick == expectedNick) done.TrySetResult();
                 if (f.Layout.Kind == Screen.Select) Interlocked.Increment(ref selected);
             }, p =>
             {
+                if (conflictingImage != null)
+                {
+                    if (!p.Conflict || p.Trusted || retries != 5) throw new Exception("unexpected conflict result");
+                    store.Save(p, db, true, false);
+                    Interlocked.Increment(ref saves);
+                    done.TrySetResult();
+                    return;
+                }
                 if (open ? !p.OpenMatch || p.Trusted || p.Left?.Rate == null || p.Right?.Rate == null :
                     !p.Trusted || !p.Complete(db)) throw new InvalidOperationException("Unexpected result");
                 store.Save(p, db, open, false);
@@ -65,6 +81,15 @@ internal static class PlaybackProbe
             try
             {
                 await done.Task.WaitAsync(TimeSpan.FromSeconds(9));
+                if (conflictingImage != null)
+                {
+                    await Task.Delay(1200);
+                    if (saves != 1 || store.Counts(0).Review != 1 || store.Counts(0).Pending != 0)
+                        throw new Exception("retry review count");
+                    Console.WriteLine("PASS WGC, 5 retries, one review, no upload");
+                    exit = 0;
+                    return;
+                }
                 if (expectedNick != null)
                 {
                     if (saves != 0) throw new Exception("menu created a play");

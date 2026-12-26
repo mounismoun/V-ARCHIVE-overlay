@@ -28,12 +28,19 @@ internal static partial class Program
         w.ShowInTaskbar = w.ShowActivated = false;
         w.Show();
     }
-    static void UI(string? file)
+    static void UI(string? file, string? jackets)
     {
         var folder = Path.GetFullPath(".test/ui-" + Guid.NewGuid().ToString("N"));
         var app = new App { TestHost = true }; app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         using var s = new Store(folder);
         var db = s.Songs();
+        if (jackets != null)
+        {
+            string target = Directory.CreateDirectory(Path.Combine(folder, "Jackets")).FullName;
+            foreach (int id in new[] { 553, 81, 789, 218, 101 })
+                File.Copy(Path.Combine(jackets, $"{id}.jpg"), Path.Combine(target, $"{id}.jpg"));
+            s.Jackets.Load(db, null, null, default).GetAwaiter().GetResult();
+        }
         var w = new MainWindow(s, true);
         Open(w); var root = (FrameworkElement)w.Content;
         Render(root, folder, "home");
@@ -56,6 +63,7 @@ internal static partial class Program
         Render(root, folder, "review");
         w.HomeTab.IsChecked = true;
         Render(root, folder, "history");
+        if (jackets != null) Check(w.HeroJacket.Source != null && ((Row)w.PlayList.Items[0]).Jacket != null, "history jackets");
         w.Search.Text = "NO RESULTS";
         Check(w.PlayList.Items.Count == 0, "search");
         w.Search.Clear();
@@ -88,6 +96,17 @@ internal static partial class Program
             edit.Save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }));
         Check(edit.ShowDialog() == true, "review accepted");
+        if (jackets != null)
+        {
+            var mismatch = record with { Id = "disputed", Jacket = new JacketHit(81, "Nightmare", false, true) };
+            var pending = s.Save(mismatch, db, true, false);
+            var compare = new RecordWindow(db, s, s.Settings, "ui", pending);
+            Open(compare);
+            Check(compare.UseJacket.IsVisible && compare.AlternateJacket.Source != null, "alternate shown");
+            compare.UseJacket.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(compare.SongList.SelectedItem is Song { Title: 81 } && compare.DetailJacket.Source == s.Jackets.Image(81), "choose jacket candidate");
+            compare.Close();
+        }
         Check(s.Get(record.Id)?.Status == States.Local && s.Counts(0).Pending == 0, "manual review stays local");
         var details = new RecordWindow(db, s, s.Settings, "ui", s.Recent(0)[0]);
         Open(details);
@@ -123,11 +142,12 @@ internal static partial class Program
                 Check(local.Side == 2 && local.Judge == "HD" && local.Rate == 9932 && local.Mc == false && local.Right == null, "no opponent persisted after confirmation");
             }
         }
-        var hud = new Overlay();
+        var hud = new Overlay { Jackets = s.Jackets };
         var history = s.Recent(0, session: w.SessionId);
         hud.Populate(history[0] with { Status = States.Posted });
         Open(hud);
         Render((FrameworkElement)hud.Content, folder, "hud");
+        if (jackets != null) Check(hud.Cover.Source != null, "HUD jacket");
         hud.Populate(history[0] with { Status = States.Review, Note = "본인 열과 최종 기록 확인" });
         Render((FrameworkElement)hud.Content, folder, "hud-review");
         hud.Populate(null, "인식 실패");

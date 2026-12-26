@@ -11,6 +11,7 @@ public partial class Overlay : Window
     IntPtr handle;
     Rect previous;
     int? corner;
+    internal JacketCache? Jackets { get; init; }
     public Overlay()
     {
         InitializeComponent();
@@ -20,11 +21,12 @@ public partial class Overlay : Window
     internal void Populate(LedgerRow? row, string? phase = null, Play? candidate = null)
     {
         var p = row?.Play ?? candidate;
+        Cover.Source = Jackets?.Image(p?.Title);
         bool review = row?.Status == States.Review;
         bool failed = phase == "인식 실패";
         bool noRate = phase == "RATE 미확인";
         Phase.Text = phase ?? (review ? "인식 확인 필요" : row == null ? "결과 대기" : "인식 완료");
-        Phase.Foreground = failed || noRate ? Row.Rose : review ? Row.Gold : Row.Mint;
+        Phase.Foreground = failed || noRate ? Row.Rose : review || p?.Conflict == true ? Row.Gold : Row.Mint;
         Song.Text = noRate ? "경기 중 정확도를 읽지 못했습니다" : failed ? "결과를 읽지 못했습니다" : p == null ? "플레이 결과를 기다립니다" :
             string.IsNullOrWhiteSpace(p.Name) ? "곡명 확인 필요" : p.Name;
         Chart.Text = p == null ? "" : (p.Round.HasValue ? $"R{p.Round}  " : p.OpenMatch ? "오픈  " : "") + p.ChartLabel;
@@ -34,6 +36,7 @@ public partial class Overlay : Window
         Delta.Foreground = p?.Improved == true ? Row.Mint : p?.Rate < p?.Prior ? Row.Rose : Row.Soft;
         Info.Text = noRate ? "결과 원점수만 감지됨  ·  자동 저장 안 함" :
             failed ? "Ctrl + Shift + F8로 다시 읽거나 이미지 열기" :
+            phase?.StartsWith("재확인") == true ? "곡명과 재킷이 달라 다시 읽고 있습니다" :
             review ? "검토함  ·  " + row!.Note :
             row != null ? "로컬 저장 완료" + (p!.Prior.HasValue ? $"    ·    이전 최고 {Format.Rate(p.Prior)}" : "    ·    첫 기록") :
             candidate != null ? "표시된 값이 안정되면 저장합니다" : "결과가 나오면 자동으로 확인합니다";

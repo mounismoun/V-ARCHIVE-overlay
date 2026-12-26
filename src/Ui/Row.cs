@@ -3,8 +3,9 @@ using VTrack.Storage;
 
 namespace VTrack.Ui;
 
-internal sealed class Row(LedgerRow data)
+internal sealed class Row(LedgerRow data, JacketCache? cache = null)
 {
+    public ImageSource? Jacket => cache?.Image(Play.Title);
     public LedgerRow Data => data;
     public Play Play => Data.Play;
     public string When => DateTimeOffset.FromUnixTimeMilliseconds(Play.At).LocalDateTime.ToString("MM.dd  HH:mm");

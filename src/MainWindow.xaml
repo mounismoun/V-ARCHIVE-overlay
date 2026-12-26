@@ -43,7 +43,11 @@
       <Grid ClipToBounds="True">
        <Path Fill="#0E65F5D0" Data="M 56,0 L 110,0 36,168 0,168 Z M 137,0 L 180,0 106,168 63,168 Z M 203,0 L 235,0 161,168 129,168 Z M 250,0" HorizontalAlignment="Right"/>
        <Path Stroke="#455AEBC9" StrokeThickness="2" Margin="0,0,0,18" VerticalAlignment="Bottom" HorizontalAlignment="Right" Data="M 0,58 L 18,58 28,44 41,44 55,54 81,54 98,16 110,72 131,0 146,54 158,31 170,46 180,46 192,38 215,38"/>
-       <StackPanel VerticalAlignment="Center" Margin="24,0,24,0">
+       <DockPanel Margin="24,0,24,0">
+       <Image x:Name="HeroJacket" Style="{StaticResource Jacket}" Width="104" Height="104" Margin="0,0,20,0">
+        <Image.Clip><RectangleGeometry Rect="0,0,104,104" RadiusX="8" RadiusY="8"/></Image.Clip>
+       </Image>
+       <StackPanel VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal">
          <Ellipse Height="7" Width="7" x:Name="BadgeDot" Fill="{StaticResource Mint}" Margin="0,0,9,0"/>
          <TextBlock Name="HeroTag" FontWeight="SemiBold" Foreground="{StaticResource Mint}" Text="최근 플레이"/>
@@ -55,6 +59,7 @@
         </StackPanel>
         <TextBlock x:Name="HeroSub" Foreground="#BDCCD2" Margin="0,5,0,0" TextWrapping="Wrap" LineHeight="23"/>
        </StackPanel>
+       </DockPanel>
       </Grid>
      </Border>
      <Border Grid.Column="2" Style="{StaticResource Card}" Padding="22,16">
@@ -102,7 +107,12 @@
         <Grid Height="56" ToolTip="{Binding Tooltip}">
          <Grid.ColumnDefinitions><ColumnDefinition Width="102"/><ColumnDefinition/><ColumnDefinition Width="132"/><ColumnDefinition Width="102"/><ColumnDefinition Width="101"/><ColumnDefinition Width="126"/><ColumnDefinition Width="116"/></Grid.ColumnDefinitions>
          <TextBlock Text="{Binding When}" FontSize="13" Foreground="{StaticResource Secondary}"/>
-         <TextBlock Text="{Binding Name}" Grid.Column="1" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,14,0"/>
+         <DockPanel Grid.Column="1" Margin="0,0,12,0">
+          <Image Source="{Binding Jacket}" Style="{StaticResource Jacket}" Width="38" Height="38" Margin="0,0,11,0">
+           <Image.Clip><RectangleGeometry Rect="0,0,38,38" RadiusX="4" RadiusY="4"/></Image.Clip>
+          </Image>
+          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+         </DockPanel>
          <TextBlock Text="{Binding Chart}" Grid.Column="2" FontSize="13" Foreground="{StaticResource Secondary}"/>
          <TextBlock Text="{Binding Rate}" Grid.Column="3" FontSize="16" FontWeight="SemiBold"/>
          <TextBlock Text="{Binding Change}" Grid.Column="4" FontSize="13" Foreground="{Binding DiffColor}"/>
@@ -190,7 +200,7 @@
        <StackPanel>
         <TextBlock Text="로컬 데이터" FontSize="16" FontWeight="SemiBold"/>
         <TextBlock Name="SongsInfo" Style="{StaticResource Field}"/>
-        <UniformGrid Rows="1"><Button Content="곡 DB 갱신" Name="UpdateDb" Click="UpdateSongs" Margin="0,0,6,0"/><Button Content="기록 내보내기" Click="ExportClick" Margin="6,0,0,0"/></UniformGrid>
+        <UniformGrid Rows="1"><Button Content="곡 DB·재킷 갱신" Name="UpdateDb" Click="UpdateSongs" Margin="0,0,6,0"/><Button Content="기록 내보내기" Click="ExportClick" Margin="6,0,0,0"/></UniformGrid>
        </StackPanel>
       </Border>
      </StackPanel>

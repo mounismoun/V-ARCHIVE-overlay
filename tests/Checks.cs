@@ -116,6 +116,7 @@ internal static partial class Program
         Check(end.Flush()?.Round == 2, "pending round");
         MatchChecks(sample);
         ProfileChecks();
+        JacketChecks(sample, db).GetAwaiter().GetResult();
         Transactions(sample, db).GetAwaiter().GetResult();
         Console.WriteLine($"PASS {assertions} core, persistence, API and state checks. External calls: 0");
     }

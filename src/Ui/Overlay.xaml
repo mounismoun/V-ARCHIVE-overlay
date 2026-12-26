@@ -10,11 +10,19 @@
      <TextBlock Name="Phase" FontWeight="Bold" Margin="8,0,0,0" FontSize="14"/>
      <TextBlock Name="Chart" Foreground="#B2C6DC" HorizontalAlignment="Right" FontSize="13"/>
     </DockPanel>
-    <TextBlock Grid.Row="1" Name="Song" FontWeight="SemiBold" FontSize="20" TextTrimming="CharacterEllipsis"/>
-    <DockPanel Grid.Row="2">
-     <TextBlock Name="Rate" FontSize="29" FontWeight="Bold"/>
-     <TextBlock Name="Delta" Margin="12,5,0,0" FontSize="14" FontWeight="Bold"/>
-     <TextBlock Name="Combo" Foreground="#A7C6FF" FontWeight="SemiBold" FontSize="13" HorizontalAlignment="Right"/>
+    <DockPanel Grid.Row="1" Grid.RowSpan="2">
+     <Image Name="Cover" Width="62" Height="62" Margin="0,0,12,0" Style="{StaticResource Jacket}">
+      <Image.Clip><RectangleGeometry Rect="0,0,62,62" RadiusX="6" RadiusY="6"/></Image.Clip>
+     </Image>
+     <Grid>
+      <Grid.RowDefinitions><RowDefinition Height="35"/><RowDefinition/></Grid.RowDefinitions>
+      <TextBlock Name="Song" FontWeight="SemiBold" FontSize="20" TextTrimming="CharacterEllipsis"/>
+      <DockPanel Grid.Row="1">
+       <TextBlock Name="Rate" FontSize="25" FontWeight="Bold"/>
+       <TextBlock Name="Delta" Margin="8,4,0,0" FontSize="13" FontWeight="Bold"/>
+       <TextBlock Name="Combo" Foreground="#A7C6FF" FontWeight="SemiBold" FontSize="12" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
+      </DockPanel>
+     </Grid>
     </DockPanel>
     <TextBlock Grid.Row="3" Name="Info" Foreground="#B4C4D4" FontSize="13" TextTrimming="CharacterEllipsis"/>
     <Border Grid.Row="4" BorderThickness="0,1,0,0" BorderBrush="#2C3A4B" Padding="0,7,0,0">
