@@ -5,7 +5,7 @@ using VTrack.Recognition;
 namespace VTrack.Capture;
 
 internal sealed record Feed(IntPtr Hwnd, string Message, int Width = 0, int Height = 0, Layout Layout = default,
-    Analysis? Scan = null, BitmapSource? Preview = null, long TimeMs = 0, bool Manual = false);
+    Analysis? Scan = null, BitmapSource? Preview = null, long TimeMs = 0, bool Manual = false, bool Settled = false, bool MissingRoundData = false);
 
 internal sealed class MonitorLoop : IDisposable
 {
@@ -37,20 +37,18 @@ internal sealed class MonitorLoop : IDisposable
         if (img.Empty() || img.Width < 150 || img.Height < 120) throw new InvalidDataException("분석할 수 없는 이미지입니다.");
         Analysis a;
         lock (ocrGate) a = analyzer.Read(img, songs(), cfg);
-        if (a.Result != null)
+        if (a.Result is { HasReading: true })
         {
             var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
-            a = a with
+            var preview = cfg.KeepReviewImage ? ReviewImage.Crops(img, a) : null;
+            Play FileResult(Play p) => p with
             {
-                Result = a.Result with
-                {
-                    Source = "file",
-                    SourceId = hash,
-                    Reason = a.Result.Trusted ? "파일에서 읽은 기록 확인" : a.Result.Reason,
-                    Preview = cfg.KeepReviewImage ? ReviewImage.Crops(img, a) : null
-                }
+                Source = "file", SourceId = a.Rounds != null ? $"{hash}/{p.Round}" : hash,
+                Reason = p.Trusted ? "파일에서 읽은 기록 확인" : p.Reason, Preview = preview
             };
+            a = a with { Result = FileResult(a.Result), Rounds = a.Rounds?.Select(FileResult).ToArray() };
         }
+        else a = a with { Result = null };
         using var marked = ReviewImage.Mark(img, a);
         return new(0, a.Result == null ? "지원하는 결과 패널을 찾지 못했습니다." : a.Detail, img.Width, img.Height, a.Layout, a, Bitmap(marked));
     }
@@ -63,6 +61,7 @@ internal sealed class MonitorLoop : IDisposable
         int generation = -1, profile = -1;
         GameCapture? capture = null;
         Recognition.Tracker tracker = new();
+        GearFilter gears = new();
         IntPtr game = 0;
         var clock = Stopwatch.StartNew();
         string lastState = "";
@@ -76,7 +75,7 @@ internal sealed class MonitorLoop : IDisposable
         {
             capture?.Dispose(); capture = null;
             if (tracker.Flush() is { } pending) save(pending);
-            tracker = new(); game = 0; generation = -1;
+            tracker = new(); gears = new(); game = 0; generation = -1;
         }
         try
         {
@@ -94,7 +93,7 @@ internal sealed class MonitorLoop : IDisposable
                     }
                     if (cfg.Gear != lastGear || cfg.Side != lastSide || cfg.GameNick != lastNick)
                     {
-                        tracker.ResetVotes(); lastGear = cfg.Gear; lastSide = cfg.Side; lastNick = cfg.GameNick;
+                        tracker.ResetVotes(); gears = new(); lastGear = cfg.Gear; lastSide = cfg.Side; lastNick = cfg.GameNick;
                     }
                     if (game == 0 || !Desktop.IsWindow(game) || capture?.Closed == true)
                     {
@@ -141,9 +140,11 @@ internal sealed class MonitorLoop : IDisposable
                         }
                     }
                     var layout = LayoutFinder.Find(frame, cfg.Gear);
+                    if (layout.Kind is Screen.Other or Screen.Round)
+                        layout = layout with { Gear = cfg.Gear == 0 ? gears.Read(layout.Gear) : cfg.Gear };
                     Analysis? a = null;
                     var phase = layout.Label;
-                    if (layout.Kind is Screen.Freestyle or Screen.Round)
+                    if (layout.IsResult || layout.Kind == Screen.Round)
                     {
                         if (!tracker.Settled || force || layout.Kind == Screen.Round || layout.Kind != tracker.LastScreen)
                         {
@@ -151,8 +152,8 @@ internal sealed class MonitorLoop : IDisposable
                             if (a.Result != null && cfg.KeepReviewImage && (!a.Result.Trusted || force))
                                 a = a with { Result = a.Result with { Preview = ReviewImage.Crops(frame, a) } };
                         }
-                        if (layout.Kind == Screen.Round) { phase = "대전 · 라운드 추적 중"; delay = 375; }
-                        else { delay = tracker.Settled ? 340 : 105; phase = tracker.Settled ? "결과 확인 완료" : "결과 확인 중"; }
+                        if (layout.Kind == Screen.Round) { phase = "대전 · 라운드 추적 중"; delay = 105; }
+                        else { delay = tracker.Settled ? 340 : 105; phase = tracker.Settled ? "결과 확인 완료" : $"{layout.Label} · 확인 중"; }
                     }
                     if (ct.IsCancellationRequested || settings() != cfg || foreground() != game) continue;
                     if (force && a == null) a = new Analysis(layout, null, [], "보이는 영역에서 지원하는 결과를 찾지 못했습니다.");
@@ -161,9 +162,11 @@ internal sealed class MonitorLoop : IDisposable
                     {
                         tracker.ResetVotes(); delay = 95; continue;
                     }
-                    var actions = tracker.Observe(layout, a?.Result, now, force);
+                    var actions = layout.Kind == Screen.MatchResult
+                        ? tracker.ObserveSummary(layout, a?.Rounds ?? [], now, force)
+                        : tracker.Observe(layout, a?.Result, now, force);
                     foreach (var p in actions) save(p);
-                    if (force) phase = a?.Result == null ? "결과 패널 미인식 · 화면 인식 탭 확인" : actions.Count == 0 ? "이미 처리된 플레이입니다" : "검토함에 저장했습니다";
+                    if (force) phase = a?.Result is not { HasReading: true } ? "결과 미인식 · 화면 인식 탭 확인" : actions.Count == 0 ? "이미 처리된 플레이입니다" : "검토함에 저장했습니다";
                     BitmapSource? preview = null;
                     if (a != null && (force || now - lastPicture > 950 || tracker.Settled))
                     {
@@ -171,7 +174,8 @@ internal sealed class MonitorLoop : IDisposable
                         preview = Bitmap(marked); lastPicture = now;
                     }
                     lastState = "";
-                    update(new Feed(game, phase, frame.Width, frame.Height, layout, a, preview, clock.ElapsedMilliseconds - now, force));
+                    if (tracker.MissingRoundData) phase = "대전 종료 · 경기 중 RATE 미확인";
+                    update(new Feed(game, phase, frame.Width, frame.Height, layout, a, preview, clock.ElapsedMilliseconds - now, force, tracker.Settled, tracker.MissingRoundData));
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
                 catch (Exception ex)

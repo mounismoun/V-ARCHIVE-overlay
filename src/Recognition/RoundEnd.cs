@@ -22,6 +22,8 @@ internal static class RoundEnd
             if (b.Width is < 13 or > 52 || b.Height is < 7 or > 35 || b.Top > small.Height * .52) continue;
             int mid = b.X + b.Width / 2;
             if (mid / k >= layout.Frame.Left && mid / k <= layout.Frame.Right) continue;
+            int lane = mid < small.Width * .365 ? 1 : mid > small.Width * .635 ? 3 : 2;
+            if (layout.Gear == 0 || lane != layout.Gear) continue;
             var region = new Rect(mid - 52, b.Top - 3, 104, 110);
             if (!LayoutFinder.Inside(small, region)) continue;
             using var block = new Mat(hsv, region);

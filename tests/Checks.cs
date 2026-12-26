@@ -97,6 +97,7 @@ internal static partial class Program
         var battle = new Layout(Screen.Round, new(0, 0, 228, 407), 1);
         Play b = sample with { Round = 1, Side = 1, Judge = "HD", Ended = false, Left = new("me", 9957, 0) };
         for (int i = 0; i < 6; i++) Check(tracker.Observe(battle, b, i * 500 + 12000).Count == 0, "mid-round snapshot");
+        tracker.Observe(battle, b with { Round = 2, Judge = "MX" }, 15700);
         var done = tracker.Observe(battle, b with { Round = 2, Judge = "MX" }, 16000).Single();
         Check(!done.Trusted && !done.Ended && done.Round == 1 && done.Judge == "HD", "round review");
         Check(tracker.Flush() is { Round: 2, Judge: "MX" }, "new round");
@@ -113,6 +114,7 @@ internal static partial class Program
         Check(end.Observe(battle, final, 700).Single().Trusted == false, "manual confirmation for versus");
         Check(end.Observe(battle, final with { Round = 2 }, 1100).Count == 0, "avoid duplicate when round changes");
         Check(end.Flush()?.Round == 2, "pending round");
+        MatchChecks(sample);
         Transactions(sample, db).GetAwaiter().GetResult();
         Console.WriteLine($"PASS {assertions} core, persistence, API and state checks. External calls: 0");
     }
@@ -143,6 +145,16 @@ internal static partial class Program
             s.Merge(new RemoteSet(true, 7, "fixture", 6, 0, []));
             mock.Best = null;
             Play Next(string id) => sample with { Id = id, Session = "test" };
+            Check(s.Save(new Play { Profile = 7 }, db, true, true) == null, "no blank review row");
+            var liveRound = Next("round") with { MatchId = "match", Round = 1, Side = 1, Left = new("me", 9957, 1), Mc = false, Ended = false };
+            s.Save(liveRound, db, true, true);
+            var advance = liveRound with { Ended = true };
+            Check(s.Save(advance, db, true, true)?.Play is { Ended:true, Rate:9957 } && s.Counts(7).Review == 1, "advance updates pending round");
+            var summary = liveRound with { Id = "final", Ended = true, Rate = null, Left = new("", null, null, Raw: 995750), Right = new("", null, null, Raw: 991020) };
+            s.Save(summary, db, true, true);
+            Check(s.Get("round")?.Play is { Rate: 9957, Ended: true, Raw: 995750 } && s.Get("final") == null, "summary enriched one row");
+            Check(s.Save(summary, db, true, true) == null && s.Counts(7).Review == 1, "summary dedup");
+            s.Delete("round", 7);
             s.Save(Next("versus") with { Round = 1, Side = 2 }, db, false, true);
             Check(s.Get("versus")!.Status == States.Local && s.Counts(7).Pending == 0, "never auto-post a normal judge battle");
             s.Save(Next("filtered"), db, false, true);

@@ -21,7 +21,9 @@ try {
     if ($LASTEXITCODE) {throw 'Build failed'}
     & './tests/bin/Release/net10.0-windows10.0.19041.0/win-x64/VTrack.Tests.exe'
     if ($LASTEXITCODE) {throw 'Test failure'}
-    $folder=Join-Path $root 'dist/VTrack-win-x64'
+    $version=([xml](Get-Content -Raw -LiteralPath 'src/VTrack.csproj')).Project.PropertyGroup.Version
+    $base="VTrack-$version-win-x64"
+    $folder=Join-Path $root "dist/$base"
     dotnet publish src/VTrack.csproj -c Release -r win-x64 --self-contained true --no-restore -p:DebugType=None -p:DebugSymbols=false -o $folder
     if ($LASTEXITCODE) {throw 'Publish failed. Close VTrack and retry.'}
     $packages=$env:NUGET_PACKAGES
@@ -46,8 +48,8 @@ try {
             $rel -notin $files -and $rel -notmatch '^(?:[a-zA-Z-]+/)?[^/]+\.dll$' -and $rel -notmatch '^Licenses/microsoft\.[^/]+-(?:license|third-?party-?notices)(?:\.txt)?$'
         }
         if ($private) { throw 'Unexpected local files in publish folder. Move them to a private folder before packaging.' }
-        $target=Join-Path $root 'dist/VTrack-win-x64.zip'
-        if (Test-Path -LiteralPath $target) { $target=Join-Path $root ('dist/VTrack-win-x64-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.zip') }
+        $target=Join-Path $root "dist/$base.zip"
+        if (Test-Path -LiteralPath $target) { $target=Join-Path $root ("dist/$base-"+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.zip') }
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::CreateFromDirectory($folder,$target,[IO.Compression.CompressionLevel]::Optimal,$true)
         Get-FileHash -LiteralPath $target -Algorithm SHA256 | Format-List

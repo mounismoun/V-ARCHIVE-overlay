@@ -15,6 +15,7 @@ public partial class MainWindow
         Zoom.Value = p.Scale; Alpha.Value = p.Opacity;
         GameNick.Text = p.GameNick;
         OverlayOn.IsChecked = p.ShowOverlay;
+        AvoidGear.IsChecked = p.AvoidGear;
         StartOn.IsChecked = p.AutoStart;
         KeepReview.IsChecked = p.KeepReviewImage;
         B4.IsChecked = p.Buttons.Contains(4); B5.IsChecked = p.Buttons.Contains(5);
@@ -35,6 +36,8 @@ public partial class MainWindow
         AccountFile.Content = hasKey ? "인증키 삭제" : "account.txt 연결";
         Auto.IsEnabled = hasKey;
         Auto.IsChecked = hasKey && p.AutoUpload;
+        AutoOpen.IsEnabled = hasKey && p.AutoUpload;
+        AutoOpen.IsChecked = AutoOpen.IsEnabled && p.AutoOpen;
         SongsInfo.Text = $"곡 사전 {catalog.Songs.Length:N0}곡    ·    이 계정의 기록은 PC에 저장됩니다.";
     }
     void ZoomLabel() { ScaleText.Text = $"{Zoom.Value:0}%"; OpacityText.Text = $"{Alpha.Value:0}%"; }
@@ -42,18 +45,22 @@ public partial class MainWindow
     void SimpleSettingChanged(object sender, RoutedEventArgs e)
     {
         if (!ready || changing || closing) return;
+        if (sender == OverlayOn) pin = hidden = false;
         SaveSettings(preferences with
         {
             Gear = Math.Max(0, Gear.SelectedIndex),
             Side = Math.Max(0, Side.SelectedIndex),
             GameNick = GameNick.Text.Trim(),
+            AutoOpen = preferences.AutoOpen && preferences.GameNick == GameNick.Text.Trim(),
             Corner = Math.Max(0, Corner.SelectedIndex),
             Scale = (int)Zoom.Value,
             Opacity = (int)Alpha.Value,
             KeepReviewImage = KeepReview.IsChecked == true,
             ShowOverlay = OverlayOn.IsChecked == true,
+            AvoidGear = AvoidGear.IsChecked == true,
             AutoStart = StartOn.IsChecked == true
         });
+        if (sender == GameNick || sender == Side) LinkLabels();
         ZoomLabel();
     }
     void ApplyRecognition(object sender, RoutedEventArgs e) { SimpleSettingChanged(sender, e); Notify("인식 설정을 저장했습니다."); }
@@ -101,7 +108,7 @@ public partial class MainWindow
             var cfg = await sync.Connect(preferences with { Nick = nick, Buttons = selected }, token, ct);
             if (cfg.Profile != preferences.Profile)
             {
-                notice = null; Preview.Source = null; NoPreview.Visibility = Visibility.Visible; ScanDetail.Text = ScanSize.Text = "";
+                result.Clear(); Preview.Source = null; NoPreview.Visibility = Visibility.Visible; ScanDetail.Text = ScanSize.Text = "";
             }
             SaveSettings(cfg); ApplySettings();
             await sync.Refresh(cfg, true, ct, selected[0]);
@@ -125,7 +132,7 @@ public partial class MainWindow
             SaveSettings(preferences with { Nick = "", UserNo = null, AutoUpload = false });
             ApplySettings();
             Preview.Source = null; NoPreview.Visibility = Visibility.Visible; ScanDetail.Text = ScanSize.Text = "";
-            notice = null;
+            result.Clear();
             Notify("로컬 전용으로 전환했습니다.");
             return Task.CompletedTask;
         });
@@ -159,7 +166,19 @@ public partial class MainWindow
         bool auto = Auto.IsChecked == true;
         if (auto && MessageBox.Show(this, $"{preferences.Nick} 계정에 새로 감지한 일반 판정 기록을 자동 전송할까요?\n\n정확한 판독과 서버 재조회를 통과한 기록만 전송합니다. 보류 중인 이전 자동 전송도 재개합니다.", "자동 업로드", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
         { Auto.IsChecked = false; return; }
-        SaveSettings(preferences with { AutoUpload = auto }); RenderData();
+        SaveSettings(preferences with { AutoUpload = auto, AutoOpen = false }); LinkLabels(); RenderData();
+    }
+    void AutoOpenClick(object sender, RoutedEventArgs e)
+    {
+        if (!ready || changing || closing) return;
+        bool enable = AutoOpen.IsChecked == true;
+        if (enable && string.IsNullOrWhiteSpace(preferences.GameNick))
+        {
+            AutoOpen.IsChecked = false; Notify("화면 인식에서 DJMAX 닉네임을 먼저 설정하세요."); return;
+        }
+        if (enable && MessageBox.Show(this, $"게임 닉네임 {preferences.GameNick}과 일치하는 오픈 매치의 신규·개선 기록을 {preferences.Nick} 계정으로 자동 전송할까요?", "오픈 매치 업로드", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        { AutoOpen.IsChecked = false; return; }
+        SaveSettings(preferences with { AutoOpen = enable });
     }
     async void UpdateSongs(object sender, RoutedEventArgs e) => await Exclusive(async ct =>
     {

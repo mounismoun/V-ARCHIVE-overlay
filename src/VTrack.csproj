@@ -10,7 +10,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>VTrack.ico</ApplicationIcon>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Product>VTrack</Product>
     <Description>DJMAX 플레이 기록 도우미</Description>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>

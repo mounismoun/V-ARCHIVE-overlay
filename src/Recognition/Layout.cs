@@ -1,7 +1,7 @@
 using OpenCvSharp;
 namespace VTrack.Recognition;
 
-internal enum Screen { Other, Freestyle, Round, Select }
+internal enum Screen { Other, Freestyle, Round, Select, OpenDuel, OpenGroup, MatchResult }
 internal readonly record struct Layout(Screen Kind, Rect Frame, int Gear, int Edge = 0)
 {
     public Rect Field(int x, int y, int w, int h, bool side = false)
@@ -13,7 +13,8 @@ internal readonly record struct Layout(Screen Kind, Rect Frame, int Gear, int Ed
         if (side) left -= Edge;
         return new Rect(left, top, Math.Max(1, (int)Math.Round(sx * w)), Math.Max(1, (int)Math.Round(sy * h)));
     }
-    public string Label => Kind switch { Screen.Freestyle => "프리스타일 결과", Screen.Round => "래더 · VS", Screen.Select => "선곡", _ => "결과 대기" };
+    public bool IsResult => Kind is Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup or Screen.MatchResult;
+    public string Label => Kind switch { Screen.Freestyle => "프리스타일 결과", Screen.Round => "래더 · VS", Screen.Select => "선곡", Screen.OpenDuel => "오픈 매치 · 2인", Screen.OpenGroup => "오픈 매치 · 다인", Screen.MatchResult => "래더 · VS 결과", _ => "결과 대기" };
 }
 
 internal static class LayoutFinder
@@ -26,12 +27,31 @@ internal static class LayoutFinder
         {
             foreach (var r in Frames(img))
             {
+                if (ScorePanel(img, r, 626) && ScorePanel(img, r, 1933))
+                    return r with { Kind = Screen.OpenDuel };
+                if (ScorePanel(img, r, 490) && HasEdges(img, r.Field(1070, 152, 420, 85))
+                    && HasEdges(img, r.Field(1070, 746, 420, 85)))
+                    return r with { Kind = Screen.OpenGroup };
                 if (White(img, r.Field(1186, 806, 188, 47)) < .075 || White(img, r.Field(1044, 950, 472, 110)) < .08) continue;
                 if (White(img, r.Field(102, 38, 72, 90, true)) < .11 || !HasEdges(img, r.Field(124, 314, 322, 37, true))) continue;
                 if (HasEdges(img, r.Field(1045, 907, 130, 40)) && HasEdges(img, r.Field(938, 108, 136, 38))) return r;
             }
         }
         return RoundOrPlay(img, gear);
+    }
+
+    private static bool ScorePanel(Mat img, Layout r, int cx)
+    {
+        // Large score, SCORE label, button strip and a red BREAK counter above it.
+        if (White(img, r.Field(cx - 198, 1007, 396, 85)) < .093 ||
+            White(img, r.Field(cx - 207, 962, 137, 37)) < .065 ||
+            White(img, r.Field(cx - 204, 1115, 68, 39)) < .12) return false;
+        var box = r.Field(cx + 161, 335, 117, 50);
+        if (!Inside(img, box)) return false;
+        using var count = new Mat(img, box);
+        using var red = new Mat();
+        Cv2.InRange(count, new Scalar(0, 0, 152), new Scalar(126, 155, 255), red);
+        return Cv2.CountNonZero(red) > count.Total() * .017;
     }
 
     // Try centered 16:9, native, and edge-anchored side panels. Each candidate must pass independent visual checks.
@@ -92,6 +112,8 @@ internal static class LayoutFinder
         Cv2.InRange(small, new Scalar(18, 0, 150), new Scalar(136, 100, 255), red);
         Cv2.FindContours(red, out Point[][] bars, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
         int g = gear != 0 ? gear : LocateGear(small);
+        if (img.Width > img.Height && SummaryBars(small).Any())
+            return new Layout(Screen.MatchResult, new Rect(0, 0, img.Width, img.Height), 0);
         var headers = contours.Concat(bars).Select(c => Cv2.BoundingRect(c)).Where(r => r.Width > small.Height * .12 && r.Width < small.Height * .72
             && r.Width >= 55 && r.Width > r.Height * 5.35 && r.Width < r.Height * 9.6).Distinct().OrderBy(r => Math.Abs((r.X + r.Width / 2d) / small.Width - (g == 2 ? .18 : .50)));
         foreach (var head in headers)
@@ -102,7 +124,8 @@ internal static class LayoutFinder
             if (x + w > img.Width + 0.025 * w || y + h > img.Height + .025 * h) continue;
             var frame = new Rect(x, y, Math.Min(w, img.Width - x), Math.Min(h, img.Height - y));
             var lay = new Layout(Screen.Round, frame, gear);
-            if (White(img, lay.Field(63, 6, 103, 24)) < .035 || !HasEdges(img, lay.Field(21, 331, 185, 32))) continue;
+            if (White(img, lay.Field(63, 6, 103, 24)) < .035 || !HasEdges(img, lay.Field(21, 331, 185, 32)) ||
+                White(img, lay.Field(83, 161, 61, 32)) < .24) continue;
             // Yellow RATE chip and red BREAK chip. These stay in the middle even when the lead changes.
             if (!HasChip(img, lay.Field(89, 341, 50, 20), false) || !HasChip(img, lay.Field(88, 374, 52, 23), true)) continue;
             return lay with { Gear = g };
@@ -119,6 +142,28 @@ internal static class LayoutFinder
                 if (Cv2.CountNonZero(mask) > stripe.Total() * .15) return game with { Kind = Screen.Select };
             }
         return new Layout(Screen.Other, new Rect(0, 0, img.Width, img.Height), g);
+    }
+    // The final scoreboard stacks wide ROUND banners over white song strips in the middle.
+    internal static IEnumerable<Rect> SummaryBars(Mat img)
+    {
+        int half = Math.Min(img.Width / 2, img.Height / 4);
+        var band = new Rect(img.Width / 2 - half, 0, half * 2, img.Height);
+        using var center = new Mat(img, band);
+        using var red = new Mat();
+        Cv2.InRange(center, new Scalar(0, 0, 153), new Scalar(154, 122, 255), red);
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(Math.Max(3, img.Height / 90), 2));
+        Cv2.MorphologyEx(red, red, MorphTypes.Close, kernel);
+        Cv2.FindContours(red, out Point[][] bars, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        foreach (var c in bars.Select(b => Cv2.BoundingRect(b)).OrderBy(b => b.Top))
+        {
+            if (c.Width < img.Height * .21 || c.Width > img.Height * .41 ||
+                Math.Abs(c.X + c.Width / 2 - half) > img.Height * .035 ||
+                c.Width < 8 * c.Height || c.Width > 15 * c.Height) continue;
+            int h = (int)Math.Round(c.Width * 28d / 320);
+            var header = new Rect(c.X + band.X, Math.Max(0, c.Y - 1), c.Width, h);
+            if (White(img, new Rect(header.X, header.Bottom, c.Width, h)) > .38 &&
+                White(img, header) > .032 && header.Top + c.Width * .64 < img.Height) yield return header;
+        }
     }
     static bool HasChip(Mat img, Rect r, bool red)
     {

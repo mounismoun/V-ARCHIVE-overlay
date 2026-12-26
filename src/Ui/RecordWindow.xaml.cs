@@ -37,10 +37,13 @@ public partial class RecordWindow : Window
         Mc.SelectedIndex = initial.Mc == true ? 1 : initial.Mc == false ? 2 : 0;
         if (initial.Battle)
         {
-            static string Label(string position, SideResult? side) => $"{position}    {side?.Nick}    {Format.Rate(side?.Rate)}    BREAK {side?.Breaks}";
+            static string Label(string position, SideResult? side) => $"{position}    {side?.Nick}    {Format.Rate(side?.Rate)}    " +
+                (side?.Raw != null ? $"원점수 {side.Raw}" : $"BREAK {side?.Breaks}");
             BattleSection.Visibility = Visibility.Visible;
-            Side.ItemsSource = new[] { "본인 열 선택", Label("왼쪽", initial.Left), Label("오른쪽", initial.Right) };
+            Side.ItemsSource = initial.MainPanel ? new[] { "본인 열 선택", Label("내 패널", initial.Left) } :
+                new[] { "본인 열 선택", Label("왼쪽", initial.Left), Label("오른쪽", initial.Right) };
             Side.SelectedIndex = initial.Side;
+            Round.Visibility = initial.OpenMatch ? Visibility.Collapsed : Visibility.Visible;
             Round.ItemsSource = new[] { "라운드", "1라운드", "2라운드", "3라운드", "4라운드", "5라운드" };
             Round.SelectedIndex = initial.Round ?? 0;
         }
@@ -52,6 +55,7 @@ public partial class RecordWindow : Window
             Sheet.Source = img;
         }
         EndCheck.Visibility = initial.Battle ? Visibility.Visible : Visibility.Collapsed;
+        if (initial.OpenMatch) EndCheck.Content = "선택한 오픈 매치 결과가 내 기록임을 확인했습니다.";
         EndCheck.IsChecked = initial.Ended && (!initial.Battle || !editing);
         Rate.Text = initial.Rate.HasValue ? Format.Rate(initial.Rate).TrimEnd('%') : "";
         Breaks.Text = initial.Breaks?.ToString() ?? "";
@@ -82,7 +86,12 @@ public partial class RecordWindow : Window
         SideResult? r = Side.SelectedIndex switch { 1 => initial.Left, 2 => initial.Right, _ => null };
         Rate.Text = r?.Rate is int n ? Format.Rate(n).TrimEnd('%') : "";
         Breaks.Text = r?.Breaks?.ToString() ?? "";
-        Mc.SelectedIndex = r?.Breaks > 0 ? 2 : 0;
+        Mc.SelectedIndex = r?.Mc == true ? 1 : r?.Mc == false || r?.Breaks > 0 ? 2 : 0;
+        if (initial.OpenMatch)
+        {
+            Keys.SelectedIndex = Array.IndexOf(Format.Buttons, r?.Button ?? 0) + 1;
+            Pattern.SelectedIndex = Array.IndexOf(Format.Patterns, r?.Pattern) + 1;
+        }
         EndCheck.IsChecked = false;
         Update();
     }
@@ -112,16 +121,21 @@ public partial class RecordWindow : Window
             Breaks = breaks,
             Mc = Mc.SelectedIndex == 1,
             Side = initial.Battle ? Side.SelectedIndex : 0,
-            Round = initial.Battle ? Round.SelectedIndex : null,
+            Round = initial.Battle && !initial.OpenMatch ? Round.SelectedIndex : null,
             Ended = !initial.Battle || EndCheck.IsChecked == true,
             Reason = "",
             Reviewed = true,
             Trusted = false,
             Preview = null,
-            Raw = initial.Rate == (int)(rate * 100) ? initial.Raw : null,
+            Raw = initial.Battle ? SelectedRaw((int)(rate * 100)) : initial.Rate == (int)(rate * 100) ? initial.Raw : null,
             Left = null,
             Right = null
         };
+    }
+    int? SelectedRaw(int rate)
+    {
+        var r = Side.SelectedIndex == 1 ? initial.Left : initial.Right;
+        return r?.Raw is int raw && raw / 100 == rate ? raw : null;
     }
     void Update()
     {

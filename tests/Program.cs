@@ -11,7 +11,9 @@ internal static partial class Program
         Cv2.SetNumThreads(2);
         if (args.Length == 0) { Core(); return 0; }
         if (args[0] == "--playback") return PlaybackProbe.Run(args[1], args[2]);
+        if (args[0] == "--open-playback") return PlaybackProbe.Run(args[1], args[2], true);
         if (args[0] == "--gear") return GearCases(args[1], args[2]);
+        if (args[0] == "--online") return Online(args[1], args[2], args[3]);
         if (args[0] == "--ui") { UI(args.ElementAtOrDefault(1)); return 0; }
         if (args[0] == "--public")
         {
@@ -30,6 +32,13 @@ internal static partial class Program
             using var img = Cv2.ImRead(file);
             if (img.Empty()) throw new InvalidDataException("Empty image");
             var a = engine.Read(img, db, new());
+            if (a.Rounds != null)
+                foreach (var row in a.Rounds) Console.WriteLine($"Round {row.Round} {row.Name} {row.Button} {row.Pattern} {row.Left?.Raw} {row.Right?.Raw}");
+            if (a.Result is { OpenMatch: true } p)
+            {
+                foreach (var side in new[] { p.Left, p.Right }.OfType<SideResult>())
+                    Console.WriteLine($"{side.Button}B {side.Pattern} {side.Rate} raw={side.Raw} break={side.Breaks} MC={side.Mc}");
+            }
             Console.WriteLine($"{Path.GetFileName(file)} · {a.Layout.Label} · {a.Detail} · {a.Result?.Reason}");
         }
         return 0;
@@ -101,7 +110,8 @@ internal static partial class Program
                 var result = engine.Read(mat, db, new());
                 var p = result.Result;
                 string actual = result.Layout.Kind.ToString();
-                if (p?.Battle == true) actual += $"|{p.Round}|{p.Name}|{p.Button}|{p.Pattern}|{p.Judge}|{p.Left?.Rate}|{p.Right?.Rate}|{p.Left?.Breaks}|{p.Right?.Breaks}";
+                if (p?.OpenMatch == true) actual += $"|{p.Name}|{p.Left?.Button}|{p.Left?.Pattern}|{p.Left?.Rate}|{p.Left?.Breaks}|{p.Left?.Mc}|{p.Right?.Button}|{p.Right?.Pattern}|{p.Right?.Rate}|{p.Right?.Breaks}|{p.Right?.Mc}";
+                else if (p?.Battle == true) actual += $"|{p.Round}|{p.Name}|{p.Button}|{p.Pattern}|{p.Judge}|{p.Left?.Rate}|{p.Right?.Rate}|{p.Left?.Breaks}|{p.Right?.Breaks}";
                 else if (p != null) actual += $"|{p.Name}|{p.Button}|{p.Pattern}|{p.Rate}|{p.Breaks}|{p.Mc}";
                 if (p?.Trusted == true) trusted++;
                 if (actual != string.Join("|", fields.Skip(1)) || p is { Battle: false, Trusted: false })

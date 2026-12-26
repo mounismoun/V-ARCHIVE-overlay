@@ -118,9 +118,13 @@ internal static partial class Program
         }
         var hud = new Overlay();
         var history = s.Recent(0, session: w.SessionId);
-        hud.Populate(history, history.Count, history.Count(r => r.Play.Improved), s.Counts(0).Review, null);
+        hud.Populate(history[0] with { Status = States.Posted });
         Open(hud);
-        Render((FrameworkElement)hud.Content, folder, "hud"); hud.Close();
+        Render((FrameworkElement)hud.Content, folder, "hud");
+        hud.Populate(history[0] with { Status = States.Review, Note = "본인 열과 최종 기록 확인" });
+        Render((FrameworkElement)hud.Content, folder, "hud-review");
+        hud.Populate(null, "인식 실패");
+        Render((FrameworkElement)hud.Content, folder, "hud-fail"); hud.Close();
         w.HomeTab.IsChecked = true; w.Width = 940; w.Height = 590;
         Render(root, folder, "small");
         w.Close(); app.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);

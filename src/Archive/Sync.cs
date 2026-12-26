@@ -23,7 +23,7 @@ internal sealed class Sync(Store store, Api api, IVault vault)
         var first = await api.Get(nick, config.Buttons.First(), ct, user);
         store.Merge(first);
         if (!string.IsNullOrWhiteSpace(readToken)) vault.Put(first.UserNo, readToken, true);
-        return config with { Nick = first.Nickname, UserNo = first.UserNo, AutoUpload = config.Profile == first.UserNo && config.AutoUpload };
+        return config with { Nick = first.Nickname, UserNo = first.UserNo, AutoUpload = config.Profile == first.UserNo && config.AutoUpload, AutoOpen = config.Profile == first.UserNo && config.AutoOpen };
     }
     public async Task<string> Refresh(Preferences p, bool full, CancellationToken ct, int? skip = null)
     {
@@ -63,7 +63,7 @@ internal sealed class Sync(Store store, Api api, IVault vault)
         bool attempted = job.Uncertain;
         try
         {
-            if (!p.Complete(db) || p.Profile != config.Profile || (!job.Approved && (p.Battle || !p.Trusted || p.Judge != "NM" || p.Source != "live" || p.Reviewed)))
+            if (!p.Complete(db) || p.Profile != config.Profile || (!job.Approved && !p.CanAuto(config)))
             {
                 Finish(States.Manual, "전송 전 기록을 확인해 주세요."); return true;
             }
@@ -86,7 +86,7 @@ internal sealed class Sync(Store store, Api api, IVault vault)
                 await api.Get(config.Nick, p.Button!.Value, ct, p.Profile, p.Title);
             }
             var current = store.Settings;
-            if (current.Profile != p.Profile || (!job.Approved && (!current.AutoUpload || !current.Buttons.Contains(p.Button!.Value))))
+            if (current.Profile != p.Profile || (!job.Approved && (!current.AutoUpload || !p.CanAuto(current) || !current.Buttons.Contains(p.Button!.Value))))
             {
                 Finish(States.Local, "계정 또는 전송 설정 변경"); return true;
             }

@@ -90,6 +90,8 @@ internal record Preferences
     public int Gear { get; init; }
     public int Side { get; init; }
     public bool AutoUpload { get; init; }
+    public bool AutoOpen { get; init; }
+    public bool AvoidGear { get; init; }
     public bool AutoStart { get; init; } = true;
     public bool ShowOverlay { get; init; } = true;
     public bool KeepReviewImage { get; init; }
@@ -99,7 +101,7 @@ internal record Preferences
     public int[] Buttons { get; init; } = [4, 5, 6, 8];
     [JsonIgnore] public int Profile => UserNo ?? 0;
 }
-internal record SideResult(string Nick, int? Rate, int? Breaks);
+internal record SideResult(string Nick, int? Rate, int? Breaks, int? Button = null, string? Pattern = null, int? Raw = null, bool? Mc = null);
 internal record Play
 {
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
@@ -118,6 +120,8 @@ internal record Play
     public int Gear { get; init; }
     public int Side { get; init; }
     public int? Round { get; init; }
+    public bool OpenMatch { get; init; }
+    public bool MainPanel { get; init; }
     public string? MatchId { get; init; }
     public SideResult? Left { get; init; }
     public SideResult? Right { get; init; }
@@ -131,14 +135,22 @@ internal record Play
     public bool RemoteBasis { get; init; }
     public bool Reviewed { get; init; }
     public string? Preview { get; init; }
-    [JsonIgnore] public bool Battle => Round.HasValue || Left != null || Right != null;
-    [JsonIgnore] public string Mode => Battle ? $"대전 R{Round}" : "프리스타일";
+    [JsonIgnore] public bool Battle => OpenMatch || Round.HasValue || Left != null || Right != null;
+    [JsonIgnore] public string Mode => OpenMatch ? "오픈 매치" : Battle ? $"대전 R{Round}" : "프리스타일";
+    [JsonIgnore] public bool HasReading => Battle
+        ? (OpenMatch || Round is >= 1 and <= 9) && (Left?.Rate != null || Right?.Rate != null || Rate != null ||
+            (Round != null && Title != null && Left?.Raw != null && Right?.Raw != null))
+            && (Title != null || Button != null || Left?.Button != null || Right?.Button != null ||
+                (Judge != null && Left?.Rate != null && Right?.Rate != null))
+        : Rate != null && (Title != null || (Button != null && Pattern != null && Raw / 100 == Rate));
+    public bool CanAuto(Preferences cfg) => Trusted && Source == "live" && !Reviewed && Judge == "NM" &&
+        (!Battle || (OpenMatch && cfg.AutoOpen && Side is 1 or 2 && Raw / 100 == Rate && !string.IsNullOrWhiteSpace(cfg.GameNick)));
     [JsonIgnore] public string ChartLabel => $"{Button?.ToString() ?? "?"}B  {Pattern ?? "?"}  ·  {Format.Judge(Judge)}";
     [JsonIgnore] public string Combo => Rate == 10000 && Mc == true ? "PERFECT PLAY" : Mc == true ? "MAX COMBO" : Breaks.HasValue ? $"BREAK {Breaks}" : Mc == false ? "CLEAR" : "미확인";
     [JsonIgnore] public bool Improved => Rate != null && (Prior == null || Rate > Prior || Mc == true && PriorMc == false);
     [JsonIgnore] public string Change => Rate == null ? "—" : Prior == null ? "첫 기록" : Rate > Prior ? Format.Delta(Rate - Prior) : Mc == true && PriorMc == false ? "첫 MC" : Format.Delta(Rate - Prior);
-    [JsonIgnore] public string Fingerprint => $"{Title}/{Button}/{Pattern}/{Judge}/{Rate}/{Mc}/{Breaks}/{Round}/{Side}/{Raw}";
-    public bool Complete(Catalog db) => Ended && (!Battle || Side is 1 or 2 && Round is >= 1 and <= 9)
+    [JsonIgnore] public string Fingerprint => $"{Title}/{Button}/{Pattern}/{Judge}/{Rate}/{Mc}/{Breaks}/{Round}/{Side}/{Raw}/{Left?.Rate}/{Right?.Rate}/{Left?.Breaks}/{Right?.Breaks}";
+    public bool Complete(Catalog db) => Ended && (!Battle || Side is 1 or 2 && (OpenMatch || Round is >= 1 and <= 9))
         && db.Get(Title)?.ChartAt(Button, Pattern) != null && Format.Buttons.Contains(Button ?? 0)
         && Format.Patterns.Contains(Pattern) && Format.Judges.Contains(Judge) && Rate is >= 0 and <= 10000 && Mc.HasValue
         && (Rate != 10000 || Mc == true) && !(Mc == true && Breaks > 0) && Breaks is not < 0;

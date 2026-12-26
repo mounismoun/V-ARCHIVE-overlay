@@ -1,0 +1,110 @@
+using OpenCvSharp;
+using VTrack.Recognition;
+using VTrack.Capture;
+using VTrack.Storage;
+using VTrack.Ui;
+using Tracker = VTrack.Recognition.Tracker;
+
+namespace VTrack.Tests;
+internal static partial class Program
+{
+    static void MatchChecks(Play sample)
+    {
+        var blank = new Tracker();
+        var result = new Layout(Screen.Freestyle, new(0, 0, 1920, 1080), 0);
+        var other = new Layout(Screen.Other, default, 0);
+        var board = new Layout(Screen.Round, new(400, 140, 228, 407), 1);
+        var summary = new Layout(Screen.MatchResult, new(0, 0, 1920, 1080), 0);
+        blank.Observe(result, new Play { Judge = "NM" }, 0);
+        blank.Observe(other, null, 300);
+        Check(blank.Observe(other, null, 1750).Count == 0, "ignore invalid splash");
+        Check(blank.Observe(board, new Play { Left = new("",null,null) }, 2200, true).Count == 0, "ignore empty round");
+        Play start = sample with { Side = 1, Round = 1, Judge = "HD", Ended = false, Trusted = false,
+            Left = new("me", 9957, 1), Right = new("other", 9997, 0), Breaks = 1, Mc = false };
+        var t = new Tracker();
+        for (int i = 0; i < 16; i++) Check(t.Observe(board, start, 600 * i).Count == 0, "rest is not song end");
+        t.Observe(other, null, 9600);
+        Check(t.Observe(other, null, 11000).Count == 0, "temporary loss kept in memory");
+        var late = start with { Rate = 9910, Left = new("me",9910,2), Breaks = 2 };
+        t.Observe(board, late, 11300);
+        t.Observe(board, late with { Rate = null, Judge = null, Left = new("",null,null), Side = 0 }, 11500);
+        Check(t.Current?.Left?.Rate == 9910 && t.Current.Judge == "HD", "preserve last valid values");
+        var row = start with { Rate = null, Judge = null, Left = new("",null,null,Raw:991088), Right = new("",null,null,Raw:999750), Side = 0, Ended = true, Mc = null };
+        Check(t.ObserveSummary(summary,[row],11800,false).Count == 0, "two summary reads");
+        var final = t.ObserveSummary(summary,[row],12150,false).Single();
+        Check(final is { Rate: 9910, Judge: "HD", Side: 1, Breaks: 2, Mc: false, Ended: true, Trusted: false }, "ordinary non-MC finish");
+        Check(t.ObserveSummary(summary,[row],12600,false).Count == 0 && t.Flush() == null, "no duplicate");
+        var noPanel = new Tracker();
+        noPanel.ObserveSummary(summary,[row],100,false);
+        Check(noPanel.ObserveSummary(summary,[row],600,false).Count == 0 && noPanel.MissingRoundData, "raw alone cannot establish rate");
+        var two = new Tracker();
+        two.Observe(board, start, 100);
+        var next = start with { Round = 2, Title = 81, Judge = "MX" };
+        Check(two.Observe(board,next,700).Count == 0 && two.Current?.Round == 1, "ignore single changed round");
+        two.Observe(board,start,900);
+        two.Observe(other,null,1000);
+        Check(!two.Observe(other,null,6500).Single().Ended, "loading alone is inconclusive");
+        Check(two.Observe(board,next,8000).Count == 0, "require consecutive round readings");
+        Check(two.Observe(board,next,8500).Single() is { Ended: true, Judge: "HD" }, "advance without badge");
+        Check(two.Flush()?.Judge == "MX", "judge isolated per round");
+        var mismatch = Tracker.MergeRound(start,row);
+        Check(mismatch.Rate == start.Rate && mismatch.Reason.Contains("불일치"),"do not overwrite rate with raw");
+        var filter = new GearFilter();
+        foreach (var g in new[] { 1,2,1,0,1,2,3,1 }) Check(filter.Read(g) == 0, "ignore gear jitter");
+        filter.Read(1);
+        Check(filter.Read(1) == 1 && filter.Read(0) == 1 && filter.Read(3) == 1, "gear debounce");
+        Rect? first = null;
+        int? locked = null;
+        foreach (int g in new[] { 0,1,2,1,3,1,0 })
+        {
+            var pos = Overlay.Position(new Rect(0,0,2560,1440),new Preferences { Corner = 0 },96,board with { Gear = g },ref locked);
+            first ??= pos;
+            Check(pos == first && pos.X == 16, "fixed overlay corner");
+        }
+        var hud = new ResultStatus();
+        var queued = new LedgerRow(sample,States.Pending,"");
+        hud.Saved(queued, 50);
+        hud.Refresh(queued with { Status = States.Posted },8800);
+        Check(hud.Visible(12000) && hud.Id == sample.Id, "extend visible server update");
+        hud.Observe(new Feed(1,"",Layout: other, Manual:true),13000);
+        Check(hud.Id == null && hud.Phase == "인식 실패", "do not show a stale score");
+        var open = sample with { OpenMatch = true, Side = 1, Raw = 995761 };
+        var cfg = new Preferences { GameNick = "test" };
+        Check(!open.CanAuto(cfg) && open.CanAuto(cfg with { AutoOpen = true }),"explicit open match opt-in");
+        Check(!start.CanAuto(cfg with { AutoOpen = true }),"round cannot auto-upload");
+    }
+
+    static int Online(string game, string panel, string file)
+    {
+        using var engine = new Analyzer();
+        var db = Catalog.Load();
+        using var open = Cv2.ImRead(game);
+        var duel = engine.Read(open, db, new()).Result!;
+        Check(duel.OpenMatch && duel.Side == 1 && duel.Left?.Rate != null && duel.Right?.Rate != null, "real duel");
+        var named = engine.Read(open,db,new Preferences { GameNick = duel.Left!.Nick }).Result!;
+        Console.WriteLine($"Open side={named.Side} trusted={named.Trusted} {named.Reason}");
+        Check(named.Side == 1 && named.Complete(db), "identified own card");
+        var conflict = engine.Read(open,db,new Preferences { GameNick = duel.Right!.Nick }).Result!;
+        Check(!conflict.Trusted, "marker and name conflict");
+        using var crop = Cv2.ImRead(panel);
+        var match = engine.Read(crop,db,new());
+        Check(match.Result is { Judge:"HD", Round:1, Left.Rate:9998, Right.Rate:9932 }, "round sample");
+        using var summary = Cv2.ImRead(file);
+        var rows = engine.Read(summary,db,new()).Rounds!;
+        Check(rows.Count == 2 && rows[0] is { Name:"Silver Will", Left.Raw:996167, Right.Raw:999651 } &&
+            rows[1] is { Name:"Red Eyes", Left.Raw:992961, Right.Raw:998058 }, "result rows, skip unplayed final");
+        Check(rows.All(r=>r.Rate == null && r.Left?.Rate == null && r.Right?.Rate == null && r.Mc == null), "no conversion");
+        var staged = new Tracker();
+        var play = match.Result! with { Title = rows[0].Title, Name = rows[0].Name, Round = 1, Button = 4, Side = 1, Rate = 9970,
+            Left = new("test",9970,1), Right = new("other",9996,0), Mc = false, Breaks = 1, Ended = false };
+        for(int i = 0; i < 12; i++) Check(staged.Observe(match.Layout,play,i*400).Count == 0, "no finish mark");
+        var changed = play with { Left = new("test",9961,3), Rate = 9961, Breaks = 3 };
+        staged.Observe(match.Layout,changed,4900);
+        staged.Observe(new Layout(Screen.Other,default,0),null,5200);
+        var last = new Layout(Screen.MatchResult,default,0);
+        staged.ObserveSummary(last,rows,5850,false);
+        var saved = staged.ObserveSummary(last,rows,6300,false).Single();
+        Check(saved is { Round:1, Rate:9961, Breaks:3, Mc:false, Judge:"HD", Ended:true, Raw:996167, Trusted:false }, "captured RATE paired to real RESULT");
+        Console.WriteLine("PASS online examples"); return 0;
+    }
+}

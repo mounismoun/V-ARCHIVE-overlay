@@ -34,16 +34,13 @@ public partial class MainWindow : Window
     Task? importing;
     bool ready, closing, closed, changing, keysActive;
     bool hot8, hot9;
-    int emptyCount;
     IntPtr handle;
     volatile Catalog catalog;
     volatile Preferences preferences;
     Feed? feed;
     bool previewing, pin, hidden;
     long previewUntil;
-    string? notice;
-    long noticeUntil, manualUntil;
-    Screen lastKind;
+    readonly ResultStatus result = new();
     List<LedgerRow> recent = [];
     bool IsRunning => running != null && !running.IsCompleted;
     bool Reviewing => ReviewTab.IsChecked == true;
@@ -136,7 +133,7 @@ public partial class MainWindow : Window
     {
         if (message == 0x0312 && feed is { Hwnd: var game } && game != 0 && Desktop.GetForegroundWindow() == game && IsRunning)
         {
-            if ((int)w == 8) { loop.Request(); notice = "화면 확인 중"; noticeUntil = Environment.TickCount64 + 1500; RenderHud(); }
+            if ((int)w == 8) loop.Request();
             if ((int)w == 9)
             {
                 if (pin || overlay.IsVisible) { pin = false; hidden = true; }
@@ -151,9 +148,8 @@ public partial class MainWindow : Window
         long now = Environment.TickCount64;
         if (previewing && now >= previewUntil)
         {
-            previewing = false; PreviewButton.Content = "오버레이 미리보기";
+            previewing = false; PreviewButton.Content = "오버레이 미리보기"; RenderHud();
         }
-        if (notice != null && now >= noticeUntil) { notice = null; RenderHud(); }
         var f = feed;
         Hotkeys(IsRunning && f != null && f.Hwnd != 0 && Desktop.GetForegroundWindow() == f.Hwnd);
         if (previewing && Desktop.GetForegroundWindow() == handle)
@@ -161,7 +157,7 @@ public partial class MainWindow : Window
             overlay.Place(Desktop.Client(handle), preferences, Desktop.GetDpiForWindow(handle), default); return;
         }
         if (!IsRunning || f == null || f.Hwnd == 0 || Desktop.GetForegroundWindow() != f.Hwnd || hidden ||
-            !(pin || preferences.ShowOverlay && (now < manualUntil || f.Layout.Kind is Screen.Freestyle or Screen.Select)))
+            !(pin || preferences.ShowOverlay && result.Visible(now)))
         {
             if (overlay.IsVisible) overlay.Hide();
             return;
@@ -173,6 +169,7 @@ public partial class MainWindow : Window
         previewing = !previewing;
         previewUntil = Environment.TickCount64 + 7000;
         PreviewButton.Content = previewing ? "미리보기 닫기" : "오버레이 미리보기";
+        RenderHud();
         DrawOverlay();
     }
     void Notify(string message)
@@ -187,9 +184,8 @@ public partial class MainWindow : Window
         Dispatcher.InvokeAsync(() =>
         {
             if (!IsRunning || closing) return;
-            if (lastKind != f.Layout.Kind) { hidden = false; lastKind = f.Layout.Kind; }
             feed = f;
-            if (f.Manual) { notice = f.Message; noticeUntil = manualUntil = Environment.TickCount64 + 2300; RenderHud(); }
+            if (result.Observe(f, Environment.TickCount64)) RenderHud();
             Status.Text = f.Width > 0 ? $"{f.Message}    ·    {f.Width} × {f.Height}" + (f.Layout.Gear == 0 ? "" : $"    ·    기어 {GearLabel(f.Layout.Gear)}") : f.Message;
             StatusDot.Fill = f.Width > 0 ? Row.Mint : Row.Gold;
             if (f.Scan != null) ShowScan(f);
@@ -208,7 +204,9 @@ public partial class MainWindow : Window
         if (f.Scan?.Result is { } p)
         {
             ScanDetail.Text = $"{p.Name}\n{p.ChartLabel}\n" + (p.Battle ?
-                $"기어 {GearLabel(p.Gear)}   ·   라운드 {p.Round}\n왼쪽   {Format.Rate(p.Left?.Rate)}   BREAK {p.Left?.Breaks}\n오른쪽   {Format.Rate(p.Right?.Rate)}   BREAK {p.Right?.Breaks}" :
+                (p.OpenMatch ? p.Mode : $"기어 {GearLabel(p.Gear)}   ·   라운드 {p.Round}") +
+                $"\n왼쪽   {Format.Rate(p.Left?.Rate)}   BREAK {p.Left?.Breaks}" +
+                (p.MainPanel ? "" : $"\n오른쪽   {Format.Rate(p.Right?.Rate)}   BREAK {p.Right?.Breaks}") :
                 $"{Format.Rate(p.Rate)}    {p.Combo}\n원점수  {p.Raw?.ToString() ?? "미확인"}") +
                 (p.Trusted ? "" : "\n" + p.Reason);
         }
@@ -222,9 +220,8 @@ public partial class MainWindow : Window
         if (row == null || closing) return;
         Dispatcher.InvokeAsync(() =>
         {
-            if (closing) return;
-            notice = $"{row.Play.Name}   ·   {Format.Rate(row.Play.Rate)}   ·   {row.Status}";
-            noticeUntil = Environment.TickCount64 + 2800;
+            if (closing || preferences.Profile != row.Play.Profile) return;
+            result.Saved(row, Environment.TickCount64);
             RenderData();
         });
     }
@@ -247,7 +244,7 @@ public partial class MainWindow : Window
             {
                 monitorCancel!.Cancel();
                 await running!;
-                feed = null; pin = hidden = false;
+                feed = null; pin = hidden = false; result.Clear(); RenderHud();
             }
             else
             {
@@ -283,14 +280,14 @@ public partial class MainWindow : Window
         int id = preferences.Profile;
         recent = store.Recent(id, false, null, 5);
         var counts = store.Counts(id);
-        emptyCount = counts.Review;
-        ReviewTab.Content = counts.Review == 0 ? "검토함" : $"검토함  {counts.Review}";
+        int reviewCount = store.Recent(id, true, null, -1).Count(r => r.Play.HasReading);
+        ReviewTab.Content = reviewCount == 0 ? "검토함" : $"검토함  {reviewCount}";
         var sessionPlays = store.Recent(id, false, SessionId, -1);
         int best = sessionPlays.Count(r => r.Play.Improved);
         PlayCount.Text = sessionPlays.Count.ToString();
         BestCount.Text = best.ToString();
         ComboCount.Text = sessionPlays.Count(r => r.Play.Mc == true).ToString();
-        PlaySummary.Text = $"PERFECT PLAY  {sessionPlays.Count(r => r.Play.Rate == 10000)}     ·     전송 대기  {counts.Pending}     ·     검토  {counts.Review}";
+        PlaySummary.Text = $"PERFECT PLAY  {sessionPlays.Count(r => r.Play.Rate == 10000)}     ·     전송 대기  {counts.Pending}     ·     검토  {reviewCount}";
         UserLabel.Text = preferences.Profile == 0 ? "로컬 전용" : $"{preferences.Nick}   ·   " + (preferences.AutoUpload ? "자동 업로드" : "수동 업로드");
         if (recent.FirstOrDefault() is { } first)
         {
@@ -312,7 +309,15 @@ public partial class MainWindow : Window
         }
         RenderHud(); RenderList();
     }
-    void RenderHud() => overlay.Populate(recent, int.Parse(PlayCount.Text), int.Parse(BestCount.Text), emptyCount, notice);
+    void RenderHud()
+    {
+        var row = result.Id == null ? null : store.Get(result.Id);
+        if (row?.Play.Profile != preferences.Profile) row = null;
+        result.Refresh(row, Environment.TickCount64);
+        if (previewing && Desktop.GetForegroundWindow() == handle)
+            overlay.Populate(new LedgerRow(new Play { Name = "DIE IN", Button = 6, Pattern = "SC", Judge = "NM", Rate = 9957, Mc = true, Prior = 9942 }, States.Posted, ""), "미리보기");
+        else overlay.Populate(row, result.Phase, result.Candidate);
+    }
     void RenderList()
     {
         if (PlayList == null) return;
@@ -320,7 +325,9 @@ public partial class MainWindow : Window
         var query = Search.Text.Trim();
         Placeholder.Visibility = query.Length == 0 ? Visibility.Visible : Visibility.Hidden;
         ListTitle.Text = Reviewing ? "확인이 필요한 기록" : "전체 기록";
+        ShowEmpty.Visibility = Reviewing ? Visibility.Visible : Visibility.Collapsed;
         var rows = store.Recent(preferences.Profile, Reviewing, null, -1)
+            .Where(r => !Reviewing || ShowEmpty.IsChecked == true || r.Play.HasReading)
             .Where(r => (!filter.HasValue || r.Play.Button == filter) && r.Play.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
             .Select(r => new Row(r)).ToList();
         PlayList.ItemsSource = rows;
@@ -331,6 +338,7 @@ public partial class MainWindow : Window
         EmptyText.Text = filtered ? "버튼이나 검색어를 바꿔 보세요." : Reviewing ? "불확실한 판독과 직접 불러온 이미지는 여기에서 확인합니다." : "결과 스크린샷을 끌어 놓으면 게임 없이도 인식을 확인할 수 있어요.";
         KeyHint.Text = rows.Count > 0 ? "두 번 클릭    상세 / 확인" : "Ctrl + Shift + F9    오버레이";
     }
+    void ShowEmptyClick(object sender, RoutedEventArgs e) => RenderList();
     void FilterChanged(object sender, SelectionChangedEventArgs e) { if (ready) RenderList(); }
     void SearchChanged(object sender, TextChangedEventArgs e) { if (ready) RenderList(); }
     void RowOpen(object sender, MouseButtonEventArgs e) { if (PlayList.SelectedItem is Row r) Edit(r.Data); }
@@ -372,8 +380,11 @@ public partial class MainWindow : Window
                 if (closing || profile != preferences.Profile) break;
                 ShowScan(f);
                 if (f.Scan?.Result is not { } play) { failed++; continue; }
-                var stored = store.Save(play with { Session = SessionId, At = new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds() }, catalog, true, false);
-                if (stored != null) added++; else skip++;
+                foreach (var item in f.Scan.Rounds ?? [play])
+                {
+                    var stored = store.Save(item with { Session = SessionId, At = new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds() }, catalog, true, false);
+                    if (stored != null) added++; else skip++;
+                }
             }
             catch (Exception) { failed++; }
         }

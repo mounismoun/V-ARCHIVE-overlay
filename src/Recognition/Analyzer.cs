@@ -3,8 +3,8 @@ using OpenCvSharp;
 namespace VTrack.Recognition;
 
 internal record Region(string Name, Rect Bounds);
-internal record Analysis(Layout Layout, Play? Result, IReadOnlyList<Region> Regions, string Detail);
-internal sealed class Analyzer : IDisposable
+internal record Analysis(Layout Layout, Play? Result, IReadOnlyList<Region> Regions, string Detail, IReadOnlyList<Play>? Rounds = null);
+internal sealed partial class Analyzer : IDisposable
 {
     private readonly Lazy<LineReader> english = new(() => new("en"));
     private readonly Lazy<LineReader> korean = new(() => new("korean"));
@@ -19,6 +19,8 @@ internal sealed class Analyzer : IDisposable
     {
         Layout layout = found ?? LayoutFinder.Find(bgr, prefs.Gear);
         List<Region> boxes = [];
+        if (layout.Kind is Screen.OpenDuel or Screen.OpenGroup) return ReadOpen(bgr, layout, catalog, prefs);
+        if (layout.Kind == Screen.MatchResult) return ReadSummary(bgr, layout, catalog, prefs);
         if (layout.Kind is not (Screen.Freestyle or Screen.Round)) return new Analysis(layout, null, boxes, layout.Label);
         Mat Field(string label, int x, int y, int w, int h, bool side = false)
         {
@@ -43,7 +45,7 @@ internal sealed class Analyzer : IDisposable
             using var break2 = Field("BRK 2", 161, 373, 26, 22);
             var round = Ko.Read(header);
             var roundMatch = Regex.Match(Catalog.Key(round.Text), @"^R?OUND([1-9])$");
-            int? n = roundMatch.Success ? int.Parse(roundMatch.Groups[1].Value) : null;
+            int? n = roundMatch.Success ? int.Parse(roundMatch.Groups[1].Value) : RoundNumber(En.Read(header).Text) ?? RoundNumber(round.Text);
             var j1 = En.Read(judge);
             var j2 = Ko.Read(judge);
             var j = JudgeOf(j1, j2);
@@ -60,7 +62,7 @@ internal sealed class Analyzer : IDisposable
             var right = new SideResult(Nickname(name2, prefs.GameNick), Rate(rate2).Value, Number(break2, 4));
             int side = SelectSide(prefs, left.Nick, right.Nick);
             var own = side == 1 ? left : side == 2 ? right : null;
-            bool end = RoundEnd.HasFinishMark(bgr, layout, boxes);
+            bool end = own?.Breaks == 0 && RoundEnd.HasFinishMark(bgr, layout, boxes);
             var reason = string.Join(" · ", new[]{
                 !end?"라운드 종료":null,side==0?"본인 열":null,own?.Breaks is not >0?"MC":null,
                 j==null||clearGap?"판정":null,!song.Certain||!buttonOk||!patternOk?"채보":null
@@ -81,7 +83,7 @@ internal sealed class Analyzer : IDisposable
                 Gear = layout.Gear,
                 Rate = own?.Rate,
                 Breaks = own?.Breaks,
-                Mc = own?.Breaks > 0 ? false : null,
+                Mc = own?.Breaks > 0 ? false : end ? true : null,
                 Ended = end,
                 Reason = reason + " 확인 필요"
             };

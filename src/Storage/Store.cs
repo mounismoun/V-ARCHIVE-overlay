@@ -149,9 +149,26 @@ internal sealed class Store : IDisposable
     // A play and its job are committed together. The signed-in profile is also part of each uniqueness constraint.
     public LedgerRow? Save(Play p, Catalog catalog, bool review, bool auto, bool replaceReview = false)
     {
+        if (review && !p.HasReading) return null;
         lock (gate)
         {
             using var tx = db.BeginTransaction();
+            // A final scoreboard may follow a ROUND draft that already reached review.
+            // Amend only that unconfirmed row, never a confirmed record or a different song.
+            if (review && p.MatchId != null && p.Round != null && p.Ended &&
+                Scalar("SELECT id FROM plays WHERE profile=$0 AND roundId=$1", p.Profile, $"{p.MatchId}/{p.Round}") is string oldId &&
+                Get(oldId) is { Status: States.Review } old && (old.Play.Title == p.Title || old.Play.Title == null))
+            {
+                if (p.Left?.Raw != null && p.Right?.Raw != null)
+                {
+                    if (old.Play.Left?.Raw == p.Left.Raw && old.Play.Right?.Raw == p.Right.Raw) return null;
+                    p = Recognition.Tracker.MergeRound(old.Play, p) with { Id = oldId, At = old.Play.At, Preview = old.Play.Preview ?? p.Preview };
+                }
+                else if (!old.Play.Ended)
+                    p = old.Play with { Ended = true, Reason = p.Reason };
+                else return null;
+                replaceReview = true;
+            }
             if (replaceReview)
             {
                 if (Get(p.Id)?.Status != States.Review) throw new InvalidOperationException("이미 처리된 기록입니다.");
@@ -161,10 +178,12 @@ internal sealed class Store : IDisposable
             var remote = Remote(p); var local = Local(p);
             var prior = remote == null ? local : local == null ? remote : new Best(Math.Max(remote.Rate, local.Rate), remote.Mc || local.Mc);
             p = p with { Prior = prior?.Rate, PriorMc = prior?.Mc, RemoteBasis = remote != null && remote.Rate == prior?.Rate };
-            bool eligible = auto && !review && p.Profile > 0 && !p.Battle && p.Judge == "NM" && p.Source == "live" && p.Trusted && !p.Reviewed &&
+            bool eligible = auto && !review && p.Profile > 0 && p.CanAuto(Settings) &&
                 (remote == null || p.Rate > remote.Rate || p.Mc == true && !remote.Mc);
             string state = review ? States.Review : eligible ? States.Pending : States.Local;
-            string note = review ? p.Reason : p.Judge != "NM" ? "특수 판정은 직접 확인 후 전송" : !eligible && auto && remote != null ? "기존 기록 유지" : "";
+            string note = review ? p.Reason : p.Judge != "NM" ? "특수 판정은 직접 확인 후 전송" :
+                !eligible && auto && remote != null && p.Rate <= remote.Rate && (p.Mc != true || remote.Mc) ? "기존 기록 유지" : "";
+            if (!review) p = p with { Left = null, Right = null, Preview = null };
             string? round = p.MatchId != null && p.Round != null ? $"{p.MatchId}/{p.Round}" : null;
             using var insert = Cmd("""
                INSERT OR IGNORE INTO plays(id,profile,ts,session,title,button,pattern,judge,rate,mc,data,state,note,sourceId,roundId)

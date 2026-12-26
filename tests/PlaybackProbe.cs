@@ -14,7 +14,7 @@ namespace VTrack.Tests;
 // Window -> D3D11 -> OCR -> stability gate -> SQLite -> HUD. Entirely local, no game process or credentials.
 internal static class PlaybackProbe
 {
-    public static int Run(string result, string select)
+    public static int Run(string result, string select, bool open = false)
     {
         var app = new App { TestHost = true }; app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var source = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(result))) };
@@ -23,8 +23,8 @@ internal static class PlaybackProbe
             Title = "VTrack  ·  자체 캡처 검사",
             WindowStyle = WindowStyle.None,
             ShowActivated = false,
-            Left = 20,
-            Top = 25,
+            Left = SystemParameters.WorkArea.Left + 20,
+            Top = SystemParameters.WorkArea.Top + 25,
             Width = 960,
             Height = 540,
             ResizeMode = ResizeMode.NoResize,
@@ -53,8 +53,9 @@ internal static class PlaybackProbe
                 if (f.Layout.Kind == Screen.Select) Interlocked.Increment(ref selected);
             }, p =>
             {
-                if (!p.Trusted || !p.Complete(db)) throw new InvalidOperationException("Not trusted");
-                store.Save(p, db, false, false);
+                if (open ? !p.OpenMatch || p.Trusted || p.Left?.Rate == null || p.Right?.Rate == null :
+                    !p.Trusted || !p.Complete(db)) throw new InvalidOperationException("Unexpected result");
+                store.Save(p, db, open, false);
                 Console.WriteLine($"SAVE {p.Name} {p.Button} {p.Judge} {p.Rate} MC={p.Mc}");
                 if (Interlocked.Increment(ref saves) == 1) done.TrySetResult();
             }, () => handle, () => handle);
@@ -63,9 +64,11 @@ internal static class PlaybackProbe
             try
             {
                 await done.Task.WaitAsync(TimeSpan.FromSeconds(9));
-                var recent = store.Recent(0);
-                hud.Populate(recent, 1, 1, 0, null);
-                hud.Place(Desktop.Client(handle), pref, Desktop.GetDpiForWindow(handle), default);
+                var recent = store.Recent(0, open);
+                hud.Populate(recent[0]);
+                var hudBounds = Desktop.Client(handle);
+                hudBounds.X = -15000;
+                hud.Place(hudBounds, pref, Desktop.GetDpiForWindow(handle), default);
                 if (!hud.IsVisible) throw new Exception("overlay missing");
                 await Task.Delay(500);
                 field.Width = 1152; field.Height = 648;
@@ -77,8 +80,8 @@ internal static class PlaybackProbe
                 source.Source = new BitmapImage(new Uri(Path.GetFullPath(result)));
                 for (int i = 0; i < 55 && saves < 2; i++) await Task.Delay(110);
                 await Task.Delay(850);
-                var all = store.Recent(0);
-                if (saves != 2 || all.Count != 2 || all[0].Play.Prior != all[1].Play.Rate || store.Counts(0).Pending != 0)
+                var all = store.Recent(0, open);
+                if (saves != 2 || all.Count != 2 || (!open && all[0].Play.Prior != all[1].Play.Rate) || store.Counts(0).Pending != 0)
                     throw new Exception("replay check");
                 Console.WriteLine("PASS WGC, OCR, HUD, resize, dedup, repeated play, SQLite");
                 exit = 0;
