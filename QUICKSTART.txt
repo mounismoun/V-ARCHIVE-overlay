@@ -1,4 +1,4 @@
-VTrack 0.4.0   /   처음 사용하기
+VTrack 0.4.1   /   처음 사용하기
 Windows 10 2004 이상 또는 Windows 11, 64비트
 
 1. 이전 VTrack을 종료하고 새 폴더에 ZIP 전체를 풀어 VTrack.exe를 실행하세요.

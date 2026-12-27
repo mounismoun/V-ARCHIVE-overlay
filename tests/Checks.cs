@@ -81,7 +81,6 @@ internal static partial class Program
         Check(payload.Pattern == "NORMAL" && payload.Score == 99.57m && payload.MaxCombo == 1, "body types");
         Check(ScoreRequest.From(sample with { Judge = "HD", Pattern = "MX" }, db).Pattern == "MAXIMUM", "pattern vs judge");
         Check(ScoreRequest.From(sample with { Title = 441, Button = 4, Pattern = "NM" }, db).Composer == "Nauts", "disambiguation");
-        Check(Sync.NeedsConfirmation(sample, new Best(9990, false)) && Sync.NeedsConfirmation(sample with { Mc = false }, new Best(9900, true)), "mc-only");
         var tracker = new Tracker();
         var result = new Layout(Screen.Freestyle, new(0, 0, 1280, 720), 0);
         var wide = result with { Frame = new(0, 0, 1920, 1080) };
@@ -188,11 +187,16 @@ internal static partial class Program
             Check(s.Remote(sample) == new Best(sample.Rate!.Value,true),"acknowledged update refreshes the right baseline immediately");
             s.Save(Next("4") with { Rate = 9991,Mc = false },db,false,true);
             await sync.ProcessOne(prefs,db,default);
-            Check(mock.Posts == 1 && s.Get("4")!.Status == States.Manual,"protect existing MC");
+            Check(mock.Posts == 2 && s.Get("4")!.Status == States.Posted &&
+                Format.Decode<ScoreRequest>(mock.Body) is { Score:99.91m, MaxCombo:0 },"higher accuracy without MC submitted unchanged");
             mock.NoUpdate = true;
+            s.Save(Next("mc-only") with { Rate=9980,Mc=true },db,false,true);
+            await sync.ProcessOne(prefs,db,default);
+            Check(mock.Posts == 3 && s.Get("mc-only")!.Status == States.Unchanged &&
+                Format.Decode<ScoreRequest>(mock.Body) is { Score:99.80m, MaxCombo:1 },"lower accuracy with MC follows server decision");
             s.Save(Next("lower") with { Rate=9700,Mc=false },db,false,true);
             await sync.ProcessOne(prefs,db,default);
-            Check(mock.Posts == 2 && s.Get("lower")?.Status == States.Unchanged,"lower score still submitted");
+            Check(mock.Posts == 4 && s.Get("lower")?.Status == States.Unchanged,"lower score still submitted");
             foreach (string judge in new[] { "HD","MX" })
             {
                 var special = Next(judge) with { Rate=9992,Judge=judge };
@@ -212,17 +216,17 @@ internal static partial class Program
             mock.Wrong = true;
             s.Save(Next("7") with { Rate=9994 },db,false,true);
             await sync.ProcessOne(prefs,db,default);
-            Check(mock.Posts == 4 && s.NeedsKey(7) && s.Counts(7).Pending == 1,"wrong account halted without losing job");
+            Check(mock.Posts == 6 && s.NeedsKey(7) && s.Counts(7).Pending == 1,"wrong account halted without losing job");
             mock.Wrong = false; s.Activate(prefs);
             await sync.ProcessOne(prefs,db,default);
-            Check(mock.Posts == 5 && s.Get("7")?.Status == States.Posted,"reconnected account resumes");
+            Check(mock.Posts == 7 && s.Get("7")?.Status == States.Posted,"reconnected account resumes");
             mock.Timeout = true;
             s.Save(Next("8") with { Rate=9995 },db,false,true);
             await sync.ProcessOne(prefs,db,default);
-            Check(mock.Posts == 6 && s.Get("8")!.Status == States.Checking,"lost response");
+            Check(mock.Posts == 8 && s.Get("8")!.Status == States.Checking,"lost response");
             s.Finish("8",States.Checking,"",0);
             await sync.ProcessOne(prefs,db,default);
-            Check(mock.Posts == 6 && s.Counts(7).Pending == 0 && s.Get("8")!.Status == States.Manual,"re-read after timeout");
+            Check(mock.Posts == 8 && s.Counts(7).Pending == 0 && s.Get("8")!.Status == States.Manual,"re-read after timeout");
             mock.Timeout = false; mock.Throttled = true;
             s.Save(Next("9") with { Rate=9996 },db,false,true);
             await sync.ProcessOne(prefs,db,default);

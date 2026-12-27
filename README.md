@@ -1,10 +1,10 @@
-# VTrack 0.4.0
+# VTrack 0.4.1
 
 DJMAX RESPECT V의 플레이를 이 PC에 기록하고, 방금 끝난 곡의 정확도와 V-ARCHIVE 갱신 여부를 게임 위에 보여 주는 비공식 Windows 앱입니다. 프리스타일, 일반 오픈 매치, 래더·VS를 지원합니다. 온라인 자동 판독은 실경기 검증이 필요한 단계입니다.
 
 [처음 사용하기](QUICKSTART.txt) · [직접 해 볼 인게임 테스트](INGAME-TEST.txt) · [검증 범위와 재현 방법](TESTING.md)
 
-**연결 후 자동 등록이 동작합니다.** 본인의 완주로 검증한 기록은 기존 최고보다 낮아도 자동 등록을 요청합니다. 오버레이를 꺼도 저장·등록은 계속됩니다. 전송을 원하지 않으면 플레이 전에 VTrack을 종료하세요.
+**연결 후 자동 등록이 동작합니다.** 본인의 완주로 검증한 기록은 기존 최고보다 낮거나 정확도와 MC 중 한쪽만 개선돼도 그대로 전송하고, V-ARCHIVE의 응답으로 갱신 여부를 표시합니다. 오버레이를 꺼도 저장·등록은 계속됩니다. 전송을 원하지 않으면 플레이 전에 VTrack을 종료하세요.
 
 ![다크 테마의 플레이 기록](docs/vtrack-history.png)
 
@@ -49,7 +49,7 @@ DJMAX RESPECT V의 플레이를 이 PC에 기록하고, 방금 끝난 곡의 정
 | --- | --- |
 | 전송 대기 / 확인 중 | 등록 대기, 전송 또는 자동 재조회 중입니다. 전송 전 연결 실패는 재시작 후에도 원래 계정에서 재시도합니다. |
 | 갱신 완료 / 미갱신 | 서버가 등록에 성공하고 각각 갱신 또는 기존 성적 유지를 응답했습니다. |
-| 확인 필요 | 응답 유실 후 재조회로 갱신을 단정할 수 없거나, 알려진 기존 성적보다 정확도와 MC 중 하나만 좋아지고 다른 하나가 나빠진 경우입니다. 중복 제출이나 기존 성적 손실을 피하기 위해 보류합니다. |
+| 확인 필요 | 응답 유실 후 재조회로 갱신을 확인할 수 없는 경우 등입니다. 중복 제출을 피하기 위해 재전송을 보류합니다. |
 | 전송 실패 | 상세에서 원인을 확인하세요. 인증 만료 시 설정에서 인증 파일을 교체하면 보류한 대기열을 재개합니다. |
 | 검토 필요 / 로컬 전용 | 판독 근거가 부족하거나 직접 보정한 기록입니다. 수동 전송 기능은 없습니다. |
 
@@ -67,6 +67,6 @@ Windows x64, PowerShell 7 및 .NET 10 SDK 환경에서 실행합니다. 처음�
 .\scripts\Build.ps1
 ~~~
 
-결과는 `dist\VTrack-0.4.0-win-x64\VTrack.exe`와 같은 이름의 ZIP입니다. DLL 관련 시작 오류는 전체 압축 해제 여부와 [Microsoft Visual C++ x64 런타임](https://learn.microsoft.com/ko-kr/cpp/windows/latest-supported-vc-redist)을 확인하세요.
+결과는 `dist\VTrack-0.4.1-win-x64\VTrack.exe`와 같은 이름의 ZIP입니다. DLL 관련 시작 오류는 전체 압축 해제 여부와 [Microsoft Visual C++ x64 런타임](https://learn.microsoft.com/ko-kr/cpp/windows/latest-supported-vc-redist)을 확인하세요.
 
 [개편 계획](docs/REDESIGN.md) · [초기 조사](PLAN.md) · [디자인 검토본](docs/design-preview.html) · [모델·외부 구성 요소 안내](src/Data/NOTICE.txt)

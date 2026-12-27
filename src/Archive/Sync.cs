@@ -63,9 +63,6 @@ internal sealed class Sync(Store store, Api api, Vault vault)
         }
         return new(nick,failed.ToArray(),error);
     }
-    // A score and MC are a single submitted play. Never construct a synthetic best pair.
-    public static bool NeedsConfirmation(Play p, Best? b) => b != null &&
-        (p.Mc == true && !b.Mc && p.Rate < b.Rate || p.Mc == false && b.Mc && p.Rate > b.Rate);
 
     public async Task<bool> ProcessOne(Preferences config, Catalog db, CancellationToken ct)
     {
@@ -91,16 +88,12 @@ internal sealed class Sync(Store store, Api api, Vault vault)
                     : "등록 응답을 받지 못했습니다. V-ARCHIVE에서 확인해 주세요.");
                 return true;
             }
-            if (NeedsConfirmation(p,store.Remote(p)))
-            {
-                Finish(States.Manual,"정확도와 MAX COMBO 중 한쪽이 낮아 기존 성적 보존을 위해 등록을 보류했습니다.");
-                return true;
-            }
             if (store.Settings.Profile != p.Profile)
             {
                 Finish(States.Pending,"원래 계정에 연결되면 전송합니다.",0); return true;
             }
             ct.ThrowIfCancellationRequested();
+            // Submit the actual play. V-ARCHIVE decides whether it improves the record.
             var payload = ScoreRequest.From(p,db);
             store.MarkPost(p.Id);
             attempted = sending = true;
