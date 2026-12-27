@@ -175,6 +175,8 @@ internal record Play
     [JsonIgnore] public bool JudgeClash { get; init; }
     [JsonIgnore] public bool BadgeTextSeen { get; init; }
     [JsonIgnore] public bool OpenControls { get; init; }
+    [JsonIgnore] public bool OpenPower { get; init; }
+    [JsonIgnore] public bool OpenClippedMx { get; init; }
     [JsonIgnore] public bool Provisional { get; init; }
     [JsonIgnore] public bool Late { get; init; }
     [JsonIgnore] public bool ShortResult { get; init; }

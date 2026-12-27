@@ -4,7 +4,8 @@ using VTrack.Storage;
 namespace VTrack.Recognition;
 
 // Inbox retries require DB-linked originals. The live chart retry uses the matching
-// panel and summary before saving. Neither path can replace online identity proof.
+// panel and summary before saving. Open group identity can only be recovered
+// from the same local card on an explicit retry.
 internal static class Recheck
 {
     internal readonly record struct BatchResult(int Processed, int Queued, int Skipped, int Errors);
@@ -88,10 +89,13 @@ internal static class Recheck
             p.StableReadings >= 1 && p.Breaks == null && p.Mc == null &&
             read != null && p.Title == read.Title && Tracker.VerifiedFrame(read))
             p = p with { Breaks = read.Breaks, Mc = read.Mc };
+        // Correct an old SC guess only when the same original reproduces the
+        // uncertain narrow guess AND independently confirms the full MX label.
+        bool clipped = explicitRetry && p.Pattern == "SC" && read is { OpenClippedMx:true, Pattern:"MX" };
         if (read is not { Title: not null, Conflict: false } ||
             p.Round != read.Round && !(explicitRetry && p.Round != null && read.Round == null && scan.Layout.Kind == Screen.Round) ||
             p.OpenMatch != read.OpenMatch || (p.MatchMode == "team") != (read.MatchMode == "team") ||
-            p.Button != read.Button || p.Pattern != read.Pattern ||
+            p.Button != read.Button || p.Pattern != read.Pattern && !clipped ||
             read.Rate != p.Rate || p.Breaks != read.Breaks || p.Side != read.Side ||
             p.Round == null && (read.Mc != p.Mc || read.Raw != p.Raw || read.Judge != p.Judge)) return null;
         if (p.Round != null && (p.Left?.Rate != read.Left?.Rate || p.Right?.Rate != read.Right?.Rate ||
@@ -118,15 +122,26 @@ internal static class Recheck
         bool enough = p.StableReadings >= ReviewIssues.Required ||
             explicitRetry && p.StableReadings >= 1 && p.Title == read.Title &&
             (Tracker.VerifiedFrame(read) || Tracker.VerifiedOpen(read) && p.MainPanel == read.MainPanel && !p.Conflict);
+        bool recoverCard = explicitRetry && enough && CanRecoverOpenCard(p,read);
         bool verified = p.Ended && !p.AwaitingReveal && p.Round == null && enough && read.Trusted && read.Jacket?.Agrees == true &&
             !p.Conflict && (p.Title == null || p.Title == read.Title) &&
-            (!p.Battle || p.IdentitySeen && read.IdentitySeen && p.Player == read.Player);
+            (!p.Battle || recoverCard || p.IdentitySeen && read.IdentitySeen && p.Player == read.Player);
+        if (clipped && !(verified && recoverCard)) return null;
         if (!verified && p.Conflict) return null;
+        if (verified && recoverCard) p = p with { IdentitySeen = true, Left = read.Left, Pattern = read.Pattern };
         var next = p with { Title = read.Title, Name = read.Name, Jacket = read.Jacket, Trusted = verified };
         var reason = p.Battle ? p.Reason : read.Reason;
         if (!p.Battle && read.Jacket?.Agrees != true) reason = (reason + "\n곡명과 재킷 일치 여부 확인 필요").Trim();
         return next with { Reason = verified ? "" : ReviewIssues.Describe(next, reason) };
     }
+
+    static bool CanRecoverOpenCard(Play p, Play read) =>
+        p is { OpenMatch:true, MainPanel:true, Side:1, Round:null, MatchMode:"", Trusted:false,
+               Left:not null, Right:null, Jacket.Agrees:true, StableReadings:>=1 } &&
+        read is { OpenMatch:true, MainPanel:true, Side:1, OpenPower:true, IdentitySeen:true, Left:not null } &&
+        p.Title == read.Title && p.Jacket.Title == p.Title && p.Player == read.Player &&
+        Analyzer.HasNamePrefix(p.Left.Nick,p.Player) &&
+        p.Pattern == p.Left.Pattern && (p.Left with { Nick = read.Left.Nick, Pattern = read.Pattern }) == read.Left;
 
     // Only supply the single missing field. The caller independently checks the
     // original panel, the result row and the saved scores before trusting a retry.

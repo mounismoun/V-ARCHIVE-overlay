@@ -284,7 +284,7 @@ internal sealed class MonitorLoop : IDisposable
     int revision = -1;
     IntPtr lastGame;
     long lastMenu = -1000;
-    long nextFreestyleScan;
+    long nextResultScan;
     Song? selectedSong;
     long selectedAt;
     long unreadSince = -1;
@@ -319,7 +319,7 @@ internal sealed class MonitorLoop : IDisposable
         if (revision != f.Generation || previous?.Gear != cfg.Gear)
         {
             exit.Reset();
-            unreadSince = -1; warned = false; nextFreestyleScan = 0;
+            unreadSince = -1; warned = false; nextResultScan = 0;
             if (previous?.Gear != cfg.Gear) tracker.ResetLane();
             tracker.ResetVotes(); reader.Reset(); gears = new();
         }
@@ -351,9 +351,11 @@ internal sealed class MonitorLoop : IDisposable
         else if (layout.Kind is not (Screen.Select or Screen.Other)) reader.Reset();
         // An incomplete result can stay on screen indefinitely. Keep watching for
         // late evidence at a lower cost after the same failed read repeats.
-        if (layout.Kind == Screen.Freestyle && tracker.LastScreen == Screen.Freestyle &&
-            tracker.Samples >= 5 && !tracker.Settled && f.Ms < nextFreestyleScan) return;
-        nextFreestyleScan = layout.Kind == Screen.Freestyle ? f.Ms + 450 : 0;
+        bool throttle = layout.Kind == Screen.Freestyle ||
+            layout.Kind is Screen.OpenGroup or Screen.OpenDuel && tracker.Current?.OpenControls == true;
+        if (throttle && tracker.LastScreen == layout.Kind &&
+            tracker.Samples >= 5 && !tracker.Settled && f.Ms < nextResultScan) return;
+        nextResultScan = throttle ? f.Ms + 450 : 0;
         Analysis? scan = null;
         if (layout.Kind == Screen.Round && !tracker.Spectator ||
             layout.Kind == Screen.MatchResult && tracker.NeedSummary ||

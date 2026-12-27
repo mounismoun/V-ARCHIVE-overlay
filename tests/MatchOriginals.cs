@@ -7,6 +7,61 @@ namespace VTrack.Tests;
 
 internal static partial class Program
 {
+    static int OpenCards(Analyzer engine, Catalog db, string[] args)
+    {
+        var cache = new JacketCache(args[1]);
+        db = new Catalog(db.Songs,cache);
+        cache.Load(db,null,null,default).GetAwaiter().GetResult();
+        var cfg = new Preferences { UserNo=7, GameNick=args[2] };
+        var shorter = cfg with { GameNick=cfg.GameNick[..^1] };
+        (int Button,string Chart,int Score,int Breaks,bool Footer)[] expected =
+        [
+            (4,"SC",998327,0,false), (8,"MX",956677,18,false), (4,"SC",993107,2,true),
+            (8,"HD",996236,1,false), (4,"SC",998541,0,true)
+        ];
+        for (int i=0;i<expected.Length;i++)
+        {
+            var (button,chart,score,breaks,footer) = expected[i];
+            using var original = Cv2.ImRead(args[3+i]);
+            foreach (int h in new[] {1440,1080,720})
+            {
+                using var frame = original.Resize(new Size(h*16/9,h),0,0,InterpolationFlags.Area);
+                using var jpeg = Cv2.ImDecode(frame.ImEncode(".jpg",new ImageEncodingParam(ImwriteFlags.JpegQuality,95)),ImreadModes.Color);
+                foreach (var image in new[] {frame,jpeg})
+                {
+                    var read = engine.Read(image,db,cfg).Result!;
+                    Check(read is { MainPanel:true, IdentitySeen:true, Jacket.Agrees:true } && read.CanAuto(cfg) &&
+                        read.Button==button && read.Pattern==chart && read.Raw==score && read.Rate==score/100 &&
+                        read.Breaks==breaks && read.Mc==(breaks==0) && Tracker.VerifiedOpen(read)==footer,
+                        $"open card {i+1} {h}p JPEG={image==jpeg} {read.Reason}");
+                    Check(engine.Read(image,db,shorter).Result is { IdentitySeen:false, Trusted:false },
+                        "a shorter name is not the owner");
+                    if (chart=="MX" && h==1440 && image==frame)
+                    {
+                        var folder=Scratch();
+                        try
+                        {
+                            using var store=new Store(folder);
+                            store.Settings=cfg;
+                            var old=read with { Trusted=false, IdentitySeen=false, Pattern="SC", StableReadings=3,
+                                Left=read.Left! with { Nick=cfg.GameNick+"+e",Pattern="SC" },
+                                Picture=new(File.ReadAllBytes(args[3+i]),5000,"result") };
+                            Check(store.Save(old,db,true,false)!=null && store.Attach(old)==null,"save clipped MX review");
+                            Check(Recheck.Read(store,db,cfg,old,engine)==null &&
+                                Recheck.Read(store,db,cfg,old with { Pattern="HD" },engine,true)==null &&
+                                Recheck.Read(store,db,cfg,old with { StableReadings=1 },engine,true)==null &&
+                                Recheck.Read(store,db,cfg,old,engine,true) is { IdentitySeen:true, Trusted:true, Pattern:"MX" },
+                                "repair only a reproduced short-label misread with enough observations");
+                        }
+                        finally { Clean(folder); }
+                    }
+                }
+            }
+        }
+        Console.WriteLine("PASS decorated open cards and name collisions at three resolutions");
+        return 0;
+    }
+
     static int OnlineRecovery(Analyzer engine, Catalog db, string[] args)
     {
         var cache = new JacketCache(args[1]);
@@ -74,10 +129,21 @@ internal static partial class Program
                     Check(store.Save(missed,db,true,false)!=null && store.Attach(missed)==null &&
                         Recheck.Read(store,db,cfg,missed,engine)?.Trusted!=true &&
                         Recheck.Apply(store,db,cfg,missed,engine,true,default)?.Status==States.Pending,"open single-frame retry");
+                    var misread=missed with { Id=Guid.NewGuid().ToString("N"), IdentitySeen=false,
+                        Left=missed.Left! with { Nick=cfg.GameNick+"상" } };
+                    Check(store.Save(misread,db,true,false)!=null && store.Attach(misread)==null,
+                        "open review with extra letters");
+                    Check(Recheck.Read(store,db,cfg,misread,engine)?.Trusted!=true &&
+                        Recheck.Read(store,db,cfg,misread with { Player="another" },engine,true)?.Trusted!=true &&
+                        Recheck.Read(store,db,cfg,misread with { Raw=999013 },engine,true)==null &&
+                        Recheck.Read(store,db,cfg,misread with { Left=misread.Left with {Nick="other"} },engine,true)?.Trusted!=true &&
+                        Recheck.Read(store,db,cfg,misread,engine,true) is { Trusted:true, IdentitySeen:true },
+                        "explicit identity recovery requires an unchanged score, profile and matching prefix");
+                    Check(store.Counts(7)==(2,1,2),"read-only checks do not submit");
                 }
                 Console.WriteLine($"PASS {h}p ladder black finish, absent header and open single frame");
             }
-            Check(store.Counts(7)==(2,0,2),"only two original reviews promoted");
+            Check(store.Counts(7)==(2,1,2),"only two original reviews promoted");
             return 0;
         }
         finally { Clean(folder); }

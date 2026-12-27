@@ -3,6 +3,57 @@ namespace VTrack.Recognition;
 
 internal sealed partial class Analyzer
 {
+    internal static bool HasNamePrefix(string observed, string expected) =>
+        !string.IsNullOrWhiteSpace(expected) &&
+        observed.Trim().Normalize().StartsWith(expected.Trim().Normalize(), StringComparison.OrdinalIgnoreCase);
+
+    // A decorated profile can add arbitrary letters after the name. Never trim to
+    // the configured length: a different player's name can start the same way.
+    string OpenNickname(Mat strip, string expected)
+    {
+        var full = Nickname(strip, expected);
+        if (full.Length == 0 || full.Equals(expected,StringComparison.OrdinalIgnoreCase) ||
+            !HasNamePrefix(full,expected)) return full;
+
+        using var card = strip.Resize(new Size(304,30));
+        using var gold = new Mat();
+        using var pink = new Mat();
+        Cv2.InRange(card,new Scalar(0,125,155),new Scalar(155,255,255),gold);
+        Cv2.InRange(card,new Scalar(105,0,150),new Scalar(255,105,255),pink);
+        Cv2.FindContours(gold,out Point[][] parts,out _,RetrievalModes.External,ContourApproximationModes.ApproxSimple);
+        int end = 0;
+        foreach (var box in parts.Select(c => Cv2.BoundingRect(c)).OrderBy(r => r.X))
+        {
+            int x = box.X + box.Width / 2;
+            if (box.Width is < 5 or > 17 || box.Height is < 4 or > 17 ||
+                x < 20 || x > 292 || Math.Abs(box.Y + box.Height / 2 - 14) > 3) continue;
+            // A moving highlight can wash out one side of the magenta field.
+            using var upper = new Mat(pink,new Rect(x-10,5,20,8));
+            using var lower = new Mat(pink,new Rect(x-10,17,20,8));
+            int a = Cv2.CountNonZero(upper), b = Cv2.CountNonZero(lower);
+            if (Math.Min(a,b) < 18 || a+b < 90) continue;
+            end = x - 11;
+            break;
+        }
+        if (end == 0)
+        {
+            // Ignore bright artwork along the top and bottom of an unbadged card.
+            using var band = new Mat(card,new Rect(0,7,304,17));
+            using var ink = new Mat();
+            Cv2.InRange(band,Scalar.All(185),Scalar.All(255),ink);
+            var text = Cv2.BoundingRect(ink);
+            if (text.Width < 6 || text.X > 14 || text.Right >= 300) return full;
+            end = text.Right + 4;
+        }
+        using var section = new Mat(strip,new Rect(0,0,(int)Math.Round(end*strip.Width/304d),strip.Height));
+        using var name = section.Resize(new Size(end,30),0,0,InterpolationFlags.Cubic);
+        var ko = Ko.Read(name);
+        if (ko.Confidence >= .85 && ko.Text.Equals(expected,StringComparison.OrdinalIgnoreCase)) return ko.Text;
+        var en = En.Read(name);
+        if (en.Confidence >= .90 && en.Text.Equals(expected,StringComparison.OrdinalIgnoreCase)) return en.Text;
+        return full;
+    }
+
     Analysis ReadOpen(Mat img, Layout layout, Catalog catalog, Preferences prefs)
     {
         bool group = layout.Kind == Screen.OpenGroup;
@@ -26,6 +77,7 @@ internal sealed partial class Analyzer
             using var alternate = Field("JACKET", 940, 5, 80, 80);
             song = Identify(text, alternate, catalog);
         }
+        bool clippedMx = false;
         (SideResult Data, bool Local, bool Certain) Panel(int cx, int header)
         {
             using var score = Field("SCORE", cx - 221, 1002, 439, 96);
@@ -43,6 +95,17 @@ internal sealed partial class Analyzer
             var (mc, badgeOk) = Badge(badge, count, rate);
             var (keys, keyOk) = Button(button);
             var (chart, patternOk) = Pattern(pattern);
+            if (!patternOk)
+            {
+                // MAXIMUM extends left of the short badge. Its tail alone ("IMUM")
+                // can look like an unconfirmed pink SC.
+                using var wide = Field("PATTERN FULL",cx+49,1119,148,30);
+                if (Pattern(wide) is ("MX",true))
+                {
+                    clippedMx = group && chart == "SC";
+                    (chart,patternOk) = ("MX",true);
+                }
+            }
             if (!group)
             {
                 using var key2 = Field("KEY TOP", header - 4, 27, 44, 36);
@@ -55,7 +118,7 @@ internal sealed partial class Analyzer
                 chart ??= p;
             }
             bool local = Catalog.Key(En.Read(power).Text) == "DJPOWER" || Catalog.Key(Ko.Read(power).Text) == "DJPOWER";
-            string name = Nickname(nick, prefs.GameNick);
+            string name = OpenNickname(nick, prefs.GameNick);
             bool certain = keyOk && patternOk && badgeOk && raw != null && raw / 100 == pct && count != null;
             return (new(name, rate, count, keys, chart, raw, mc), local, certain);
         }
@@ -85,8 +148,9 @@ internal sealed partial class Analyzer
             Mc = own?.Mc, Raw = own?.Raw, Left = l.Data, Right = r.Data, Side = side,
             IdentitySeen = side > 0 && named == side && marked == side, Player = prefs.GameNick,
             Trusted = trusted,
-            OpenControls = trusted && (side == 1 ? l.Local : r.Local) &&
-                Keycap(2088,32) && Keycap(2347,53) && Keycap(1859,53),
+            OpenPower = side == 1 ? l.Local : side == 2 && r.Local,
+            OpenClippedMx = clippedMx,
+            OpenControls = Keycap(2088,32) && Keycap(2347,53) && Keycap(1859,53),
             Reason = song.Issue ?? (trusted ? "" : side == 0 ? "본인 기록 선택 필요" : named == 0 ? "게임 닉네임과 본인 기록 확인" : "오픈 매치 기록 확인")
         };
         return new(layout, play, boxes, $"{play.Name} · {play.ChartLabel} · {Format.Rate(play.Rate)}");

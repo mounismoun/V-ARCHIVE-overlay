@@ -41,6 +41,38 @@ internal static partial class Program
             !Tracker.VerifiedFrame(verified with { AwaitingReveal=true }) &&
             !Tracker.VerifiedFrame(verified with { Breaks=null }) && !Tracker.VerifiedFrame(verified with { Rate=9999 }) &&
             !Tracker.VerifiedFrame(verified with { OpenMatch=true }), "single-frame evidence only for verified freestyle");
+        foreach (var kind in new[] { Screen.OpenDuel, Screen.OpenGroup })
+        {
+            var target = layout with { Kind=kind };
+            var panel = new SideResult(cfg.GameNick,verified.Rate,verified.Breaks,verified.Button,verified.Pattern,verified.Raw,verified.Mc);
+            var open = verified with { OpenMatch=true, MainPanel=kind==Screen.OpenGroup, Left=panel, Side=1,
+                Player=cfg.GameNick, IdentitySeen=true, OpenPower=true };
+            var final = open with { OpenControls=true, Picture=new([3],3,"result") };
+            var pending = new Tracker();
+            var unknown = open with { Trusted=false, IdentitySeen=false };
+            for (int i=0;i<10;i++)
+                Check(pending.Observe(target,unknown,i*300).Count==0 && !pending.Settled,"keep reading online name");
+            Check(pending.Observe(target,final,3000).Single() is { Trusted:true, Picture.At:3 } &&
+                pending.Flush()==null,"recover on complete result once");
+            var delayed = new Tracker();
+            for (int i=0;i<5;i++) Check(delayed.Observe(target,open,i*300).Count==0,"prefer final controls");
+            Check(delayed.Observe(target,final,1400).Single().OpenControls,"capture after reveal");
+            var quickExit = new Tracker();
+            for (int i=0;i<3;i++) quickExit.Observe(target,open,i*160);
+            Check(quickExit.Flush() is { Trusted:true, StableReadings:3 },"stable online result before quick exit");
+            quickExit = new Tracker();
+            quickExit.Observe(target,open,0);
+            Check(quickExit.Flush() is { Trusted:false },"one animation frame cannot pass");
+            var hidden = new Tracker();
+            for (int i=0;i<4;i++) hidden.Observe(target,open,i*420);
+            Check(hidden.Observe(target,open,1680).Single().Trusted,"stable fallback if controls obscured");
+            var failed = new Tracker();
+            failed.Observe(target,unknown with { OpenControls=true, Picture=final.Picture },0);
+            failed.Observe(target,unknown,300);
+            failed.Observe(select,null,600);
+            Check(failed.Observe(select,null,800).Single() is { Trusted:false, Picture.At:3 } &&
+                failed.Flush()==null,"use complete review frame once");
+        }
         var t = new Tracker();
         for (int i = 0; i < 12; i++)
             Check(t.Observe(layout, i < 5 ? early : waiting, i * 300).Count == 0 && !t.Settled,

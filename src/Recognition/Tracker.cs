@@ -57,8 +57,9 @@ internal sealed class Tracker
         p.Judge == "NM" && p.Jacket is { Agrees: true, Conflict: false } cover && cover.Title == p.Title &&
         p.Button.HasValue && p.Pattern != null && p.Raw is > 0 and <= 1000000 && p.Raw / 100 == p.Rate &&
         (p.Breaks == 0 && p.Mc == true || p.Breaks > 0 && p.Mc == false && p.Rate < 10000);
-    internal static bool VerifiedOpen(Play p) =>
-        p.OpenMatch && p.MatchMode != "team" && p.Round == null && p.OpenControls &&
+    internal static bool VerifiedOpen(Play p) => p.OpenControls && VerifiedOpenCard(p);
+    static bool VerifiedOpenCard(Play p) =>
+        p.OpenMatch && p.MatchMode != "team" && p.Round == null && p.OpenPower &&
         p.IdentitySeen && !string.IsNullOrWhiteSpace(p.Player) && p.Side is 1 or 2 &&
         (p.Side == 1 ? p.Left : p.Right) is { } own && own.Button == p.Button && own.Pattern == p.Pattern &&
         own.Rate == p.Rate && own.Raw == p.Raw && own.Breaks == p.Breaks && own.Mc == p.Mc &&
@@ -91,6 +92,11 @@ internal sealed class Tracker
     {
         var pending = draft;
         draft = null;
+        // A quick exit may skip the navigation bar between captures. Preserve
+        // the earlier multi-frame guarantee, never a single animation frame.
+        if (!committed && votes >= ReviewIssues.Required && lastValid-first >= 260 &&
+            pending is { OpenControls:false } && pending.StableReadings == votes &&
+            VerifiedOpenCard(pending)) return pending;
         if (!committed && pending is { HasReading: true })
             return pending with { Trusted = false, Reason = ReviewIssues.Describe(pending, pending.Reason) };
         return Active?.Pending("종료 결과 미확인");
@@ -257,6 +263,7 @@ internal sealed class Tracker
         }
         if (committed) return events;
         bool freestyle = layout.Kind == Screen.Freestyle && !manual;
+        bool open = !manual && layout.Kind is Screen.OpenGroup or Screen.OpenDuel;
         if (freestyle && sample.AwaitingReveal)
         {
             // Keep a fallback for a quick skip. Never spend jacket retries on animation frames.
@@ -284,7 +291,7 @@ internal sealed class Tracker
         if (votes > 0 && ms <= lastValid) return events;
         votes++; lastValid = ms;
         sample = sample with { StableReadings = votes };
-        if (!freestyle || draft == null || draft.AwaitingReveal || sample.Conflict || draft.Conflict ||
+        if ((!freestyle && !open) || open && sample.Trusted || draft == null || draft.AwaitingReveal || sample.Conflict || draft.Conflict ||
             Quality(sample) >= Quality(draft)) draft = sample;
         if (manual)
         {
@@ -297,16 +304,29 @@ internal sealed class Tracker
             committed = true;
             events.Add(sample with { Trusted = false, Reason = sample.SongCheck });
         }
-        // A missing badge may arrive well after the digits stop changing. Keep reading
-        // until we have a complete result or leave the screen, even after 1.1 s.
         else if (freestyle && VerifiedFrame(sample) ||
-            !manual && layout.Kind is Screen.OpenDuel or Screen.OpenGroup && VerifiedOpen(sample) ||
-            votes >= ReviewIssues.Required && ms - first >= 260 && (sample.Trusted || !freestyle && ms - first >= 1100))
+            open && VerifiedOpen(sample) ||
+            votes >= ReviewIssues.Required && StableResult(sample,layout.Kind,ms-first))
         {
+            draft = sample;
             committed = true;
             events.Add(sample);
         }
         return events;
+    }
+
+    static bool StableResult(Play sample, Screen kind, long elapsed)
+    {
+        if (elapsed < 260) return false;
+        if (kind is Screen.OpenGroup or Screen.OpenDuel)
+        {
+            // Prefer the final navigation bar. Allow time for it to appear even
+            // when the player's numbers have already stopped changing.
+            if (sample.Trusted) return sample.OpenControls || elapsed >= 1600;
+            // Retry until departure unless the user has no nickname to match.
+            if (!string.IsNullOrWhiteSpace(sample.Player)) return false;
+        }
+        return sample.Trusted || kind != Screen.Freestyle && elapsed >= 1100;
     }
 
     bool AdvanceConfirmed(Play sample,long ms,out (Play Sample,long At) previous)
@@ -322,6 +342,7 @@ internal sealed class Tracker
     }
 
     static int Quality(Play p) =>
+        (p.OpenControls ? 4 : 0) + (p.OpenMatch && p.IdentitySeen ? 2 : 0) +
         (p.Trusted ? 32 : 0) + (p.Raw != null && p.Raw / 100 == p.Rate ? 8 : 0) +
         (p.Mc.HasValue ? 4 : 0) + (p.Breaks.HasValue ? 2 : 0) +
         (p.Title.HasValue ? 2 : 0) + (p.Jacket?.Agrees == true ? 1 : 0) +
