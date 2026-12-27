@@ -1,3 +1,14 @@
+VTrack — Copyright © 2026 VTrack contributors
+VTrack's own code is licensed under the GNU General Public License, version 3 only
+(GPL-3.0-only). See LICENSE.txt for redistribution terms and the warranty disclaimer.
+Source and build scripts for each official release are available under its matching tag at
+https://github.com/mounismoun/VTrack/releases
+
+Third-party materials remain subject to their respective terms.
+DJMAX RESPECT V — © NEOWIZ, DJMAX. All rights reserved.
+Song jackets and collaboration artwork belong to their respective rights holders.
+Jackets are retrieved separately from https://v-archive.net/s3/images/jackets/
+
 VTrack uses PP-OCRv5 recognition models by the PaddlePaddle authors under Apache License 2.0.
 https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx
 https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx
@@ -8,12 +19,14 @@ DLC names: https://v-archive.net/db/dlcs.json
 VTrack is a fan-made companion, independent of V-ARCHIVE, NEOWIZ and Rocky Studio.
 
 Additional binary dependencies
+See THIRD-PARTY-NOTICES.txt for the OpenCV image codecs and C#/WinRT.
+See Intel-IPP-EULA.rtf for Intel Integrated Performance Primitives.
 .NET, Microsoft.Data.Sqlite, System.Numerics.Tensors — Microsoft and .NET Foundation contributors, MIT
 Microsoft.ML.OnnxRuntime — Microsoft Corporation, MIT
 Vortice.Windows and Vortice.Mathematics — Copyright (c) Amer Koleci and Contributors, MIT
 SharpGen.Runtime — (c) 2010-2017 Alexandre Mutel, 2017-2023 Jeremy Koritzinsky, 2023-2024 Amer Koleci, MIT
 The MIT terms and third party notices are included in Licenses.
-Microsoft Windows SDK projection — Microsoft Windows SDK license, https://aka.ms/WinSDKProjectURL
+Microsoft Windows SDK projection — Microsoft Windows SDK license, https://aka.ms/WinSDKLicenseURL
 OpenCvSharp — Copyright 2008-2026 OpenCvSharp authors, https://github.com/shimat/opencvsharp
 OpenCV — OpenCV team, https://github.com/opencv/opencv
 SQLitePCLRaw — Eric Sink and contributors, https://github.com/ericsink/SQLitePCL.raw

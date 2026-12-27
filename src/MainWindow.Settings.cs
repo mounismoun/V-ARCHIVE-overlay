@@ -268,6 +268,12 @@ public partial class MainWindow
         catch (Exception ex) { Notify(Sync.SafeError(ex)); }
         finally { ResetLimit(); ShowStorage(); }
     }
+    void OpenLicense(object sender, RoutedEventArgs e)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "LICENSE.txt");
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true })?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception) { Notify("설치 폴더에서 LICENSE.txt 파일을 열어 주세요."); }
+    }
     void OpenFolder(object sender,RoutedEventArgs e) => Explore(null);
     void Explore(CaptureItem? item)
     {

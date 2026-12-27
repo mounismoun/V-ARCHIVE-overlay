@@ -11,7 +11,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>VTrack.ico</ApplicationIcon>
-    <Version>0.4.13</Version>
+    <Version>0.4.14</Version>
+    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
+    <Copyright>Copyright © 2026 VTrack contributors</Copyright>
     <StartupObject>VTrack.Program</StartupObject>
     <Product>VTrack</Product>
     <Description>DJMAX 플레이 기록 도우미</Description>
@@ -25,7 +27,9 @@
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20260627" />
     <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
     <PackageReference Include="Velopack" Version="1.2.161" />
+    <Content Include="..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Data\Velopack-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Data\THIRD-PARTY-NOTICES.txt;Data\Intel-IPP-EULA.rtf" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\en.onnx;Data\korean.onnx;Data\en.txt;Data\korean.txt;Data\songs.json;Data\dlcs.json;Data\NOTICE.txt;Data\PaddleOCR-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="System.IO" />
     <Using Include="System.Net.Http" />

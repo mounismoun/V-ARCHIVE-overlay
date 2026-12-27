@@ -46,10 +46,15 @@ try {
         }
     }
     Copy-Item -LiteralPath 'QUICKSTART.txt','INGAME-TEST.txt' -Destination $folder
+    $license = Join-Path $folder 'LICENSE.txt'
+    if (!(Test-Path -LiteralPath $license) -or (Get-FileHash -LiteralPath $license).Hash -ne (Get-FileHash -LiteralPath 'LICENSE').Hash) {
+        throw 'The published GPL license is missing or differs from LICENSE.'
+    }
     if (!$SkipZip -or !$SkipInstaller) {
         # Refuse to include any local credentials, screenshots or play history left in the output folder.
-        $files = 'VTrack.exe','createdump.exe','VTrack.deps.json','VTrack.runtimeconfig.json','QUICKSTART.txt','INGAME-TEST.txt',
-            'Data/en.onnx','Data/korean.onnx','Data/en.txt','Data/korean.txt','Data/songs.json','Data/dlcs.json','Data/NOTICE.txt','Data/PaddleOCR-LICENSE.txt','Data/Velopack-LICENSE.txt'
+        $files = 'VTrack.exe','createdump.exe','VTrack.deps.json','VTrack.runtimeconfig.json','QUICKSTART.txt','INGAME-TEST.txt','LICENSE.txt',
+            'Data/en.onnx','Data/korean.onnx','Data/en.txt','Data/korean.txt','Data/songs.json','Data/dlcs.json','Data/NOTICE.txt','Data/PaddleOCR-LICENSE.txt','Data/Velopack-LICENSE.txt',
+            'Data/THIRD-PARTY-NOTICES.txt','Data/Intel-IPP-EULA.rtf'
         $private = Get-ChildItem -LiteralPath $folder -File -Force -Recurse | Where-Object {
             $rel = [IO.Path]::GetRelativePath($folder,$_.FullName).Replace('\','/')
             $rel -notin $files -and $rel -notmatch '^(?:[a-zA-Z-]+/)?[^/]+\.dll$' -and $rel -notmatch '^Licenses/microsoft\.[^/]+-(?:license|third-?party-?notices)(?:\.txt)?$'

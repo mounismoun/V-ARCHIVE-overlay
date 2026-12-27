@@ -370,6 +370,11 @@
           <StackPanel>
            <TextBlock Name="AppVersion" FontWeight="SemiBold"/>
            <TextBlock Name="UpdateState" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+           <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,6,0,0">
+            © 2026 VTrack contributors · <Hyperlink Click="OpenLicense" Foreground="{DynamicResource Accent}">GPL-3.0-only</Hyperlink>
+            <LineBreak/>수정 및 재배포 가능 · 법이 허용하는 범위에서 보증 없음
+            <LineBreak/>DJMAX RESPECT V © NEOWIZ, DJMAX. All rights reserved.
+           </TextBlock>
           </StackPanel>
          </DockPanel>
         </Border>

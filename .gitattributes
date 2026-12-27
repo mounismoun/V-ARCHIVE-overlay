@@ -1,7 +1,9 @@
 * text=auto
+LICENSE text eol=lf
 *.cs text eol=lf
 *.xaml text eol=lf
 *.md text eol=lf
 *.ps1 text eol=crlf
 src/Data/*.txt text eol=lf
+src/Data/Intel-IPP-EULA.rtf binary
 *.ico binary

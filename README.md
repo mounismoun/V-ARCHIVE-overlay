@@ -54,6 +54,8 @@ Windows 10 버전 2004 이상 또는 Windows 11 · 64비트(x64)
 
 ### 검토함에 기록이 있을 때
 
+**업데이트 후 검토함에 남은 기록을 다시 판독해 보세요.** 새 버전에서 화면 인식이 개선되면 이전에 실패한 기록도 같은 캡처로 인식할 수 있습니다. 다시 시도하려면 원본을 남겨 두세요.
+
 **검토함**에서 해당 곡을 선택하고 **원본 재판독**을 누르세요. 여러 건을 한꺼번에 확인하려면 **일괄 원본 재판독**을 사용하세요. 원본에서 필요한 정보를 모두 확인하면 V-ARCHIVE에 등록을 요청합니다.
 
 곡이나 채보를 직접 선택해 저장한 기록은 이 PC에만 남습니다. 점수와 정확도는 직접 수정할 수 없습니다.
@@ -114,4 +116,16 @@ VTrack을 열면 새 버전이 있는지 자동으로 확인합니다. 안내가
 
 ---
 
-VTrack은 NEOWIZ, Rocky Studio 및 V-ARCHIVE와 독립적으로 운영되는 비공식 앱입니다. [외부 소프트웨어 및 라이선스 안내](src/Data/NOTICE.txt)
+## 라이선스와 출처
+
+Copyright © 2026 VTrack contributors
+
+VTrack 자체 코드에는 [GNU 일반 공중 사용 허가서 제3판](LICENSE)만 적용됩니다(`GPL-3.0-only`). 누구나 사용하고 수정하거나 재배포할 수 있습니다. 실행 파일을 배포할 때는 GPL에 따라 해당 버전의 소스 코드와 빌드 스크립트도 제공해야 합니다. 관련 법률이 허용하는 범위에서 품질이나 특정 목적에 대한 적합성을 보증하지 않습니다.
+
+[정식 릴리즈](https://github.com/mounismoun/VTrack/releases)에서 설치한 버전을 선택하고 **Source code (zip)** 파일을 받으면 해당 버전의 코드를 확인할 수 있습니다.
+
+VTrack은 NEOWIZ, ROCKY STUDIO 및 V-ARCHIVE와 독립적으로 운영되는 비공식 앱입니다.
+
+DJMAX RESPECT V 원저작물 출처 · © NEOWIZ, DJMAX. All rights reserved.
+
+곡 정보와 기록 연동에는 [V-ARCHIVE OPEN API](https://v-archive.net/info/manual/api)를 사용합니다. 게임 이미지, 곡 재킷, 외부 데이터, OCR 모델과 [외부 라이브러리](src/Data/NOTICE.txt)에는 각 권리자의 이용 조건이 적용됩니다.
