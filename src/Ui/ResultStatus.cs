@@ -29,7 +29,8 @@ internal sealed class ResultStatus
     }
     public void Observe(Feed frame)
     {
-        if (frame.Width == 0 || frame.Layout.Kind == Screen.Round || frame.Retrying > 0 ||
+        if (frame.Suspended) return;
+        if (frame.Width == 0 || frame.InPlay || frame.Retrying > 0 ||
             frame.MissingRoundData || frame.Layout.IsResult && frame.Layout.Kind != Screen.MatchResult && !frame.Settled) Clear();
     }
 }

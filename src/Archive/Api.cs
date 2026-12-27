@@ -36,7 +36,7 @@ internal sealed class Api : IDisposable
             Timeout = TimeSpan.FromSeconds(14),
             MaxResponseContentBufferSize = 12 * 1024 * 1024
         };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("VTrack/0.4.3");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("VTrack/0.4.4");
         http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     }
     public async Task<byte[]> Jacket(int title, CancellationToken ct)

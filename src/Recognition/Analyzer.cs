@@ -123,9 +123,16 @@ internal sealed partial class Analyzer : IDisposable
             }
             var acc = Rate(rateBox);
             var raw = RawScore(rawBox, acc.Value);
-            var breaks = RedNumber(breakBox);
-            var (mc, badgeOk) = Badge(badge, breaks, acc.Value);
             bool revealed = LayoutFinder.FreestyleRevealed(bgr, layout);
+            var breaks = RedNumber(breakBox);
+            if (revealed && breaks == null)
+            {
+                // Enter can dim the entire frame before the full-brightness sample arrives.
+                // Only recover a faded counter if both separate BREAK fields agree.
+                using var details = Field("BREAK DETAILS",468,813,100,39,true);
+                if (FadedBreak(breakBox) is int n && FadedBreak(details) == n) breaks = n;
+            }
+            var (mc, badgeOk) = Badge(badge, breaks, acc.Value);
             var reasons = new List<string>();
             if (song.Song == null || !song.Certain) reasons.Add(song.Issue ?? "곡명");
             if (!buttonOk) reasons.Add("버튼");
@@ -242,6 +249,14 @@ internal sealed partial class Analyzer : IDisposable
             using var soft = TrimInk(line, 158, Math.Max(2, line.Height / 6), true);
             reads.Add(En.Read(soft));
             reads.Add(Ko.Read(soft));
+            // Long titles can cross the selection artwork or be tightly kerned on RESULT.
+            // Keep full-title, exact agreement and conflict checks across all variants.
+            if (crop.Width >= 9 * crop.Height && reads.Any(r => r.Text.Length >= 18))
+            {
+                reads.Add(En.Read(crop, invert:true));
+                reads.Add(En.Read(crop, stretch:1.25));
+                reads.Add(Ko.Read(crop, stretch:1.25));
+            }
             matches.AddRange(reads.Skip(2).Select(Match));
         }
         var candidates = Enumerable.Range(0, reads.Count).Where(i => matches[i].Song != null && reads[i].Confidence > .42)
@@ -249,8 +264,13 @@ internal sealed partial class Analyzer : IDisposable
         if (candidates.Count == 0) return (null, reads.MaxBy(r => r.Confidence).Text, false);
         int best = candidates[0];
         var song = matches[best].Song!;
-        bool unique = !candidates.Any(i => matches[i].Exact && matches[i].Song!.Title != song.Title);
         int votes = candidates.Count(i => matches[i].Exact && matches[i].Song!.Title == song.Title && reads[i].Confidence >= .65);
+        // A low-confidence fragment of a long line can itself be a short catalog title.
+        // Ignore it only when three full reads agree, including two high-confidence reads.
+        bool longTitle = votes >= 3 && Catalog.Key(song.Name).Length >= 18 && candidates.Count(i =>
+            matches[i].Exact && matches[i].Song!.Title == song.Title && reads[i].Confidence >= .85) >= 2;
+        bool unique = !candidates.Any(i => matches[i].Exact && matches[i].Song!.Title != song.Title &&
+            !(longTitle && reads[i].Confidence < .55 && Catalog.Key(reads[i].Text).Length <= 4));
         bool certain = unique && matches[best].Exact && reads[best].Confidence >= .80 && votes >= 2;
         return (song, reads[best].Text, certain);
     }
@@ -333,6 +353,20 @@ internal sealed partial class Analyzer : IDisposable
     {
         using var mask = new Mat();
         Cv2.InRange(img, new Scalar(0, 15, 197), new Scalar(120, 142, 255), mask);
+        return ReadCounter(img,mask);
+    }
+    int? FadedBreak(Mat img)
+    {
+        using var hsv = img.CvtColor(ColorConversionCodes.BGR2HSV);
+        using var mask = new Mat();
+        using var high = new Mat();
+        Cv2.InRange(hsv,new Scalar(0,110,82),new Scalar(12,255,255),mask);
+        Cv2.InRange(hsv,new Scalar(172,110,82),new Scalar(180,255,255),high);
+        Cv2.BitwiseOr(mask,high,mask);
+        return ReadCounter(img,mask);
+    }
+    int? ReadCounter(Mat img, Mat mask)
+    {
         Cv2.FindContours(mask, out Point[][] components, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
         var glyphs = components.Select(c => Cv2.BoundingRect(c)).Where(r => r.Height > img.Height * .41 && r.Width < img.Height * .86 && r.Top > 0 && r.Bottom < img.Height).ToList();
         if (glyphs.Count == 0) return null;

@@ -15,10 +15,11 @@ namespace VTrack.Tests;
 internal static class PlaybackProbe
 {
     public static int Run(string result, string select, bool open = false, string? expectedNick = null, string? conflictingImage = null,
-        string? animation = null, string? loading = null, string? selectionJackets = null, bool resultShortcut = false)
+        string? animation = null, string? loading = null, string? selectionJackets = null, bool resultShortcut = false,
+        string? focusPlay = null)
     {
         var app = new App { TestHost = true }; app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        var source = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(loading ?? animation ?? result))) };
+        var source = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(focusPlay ?? loading ?? animation ?? result))) };
         var cover = new TextBlock
         {
             Text = "NEW ITEM", FontSize = 48, TextAlignment = TextAlignment.Center,
@@ -87,6 +88,7 @@ internal static class PlaybackProbe
             var onResult = new TaskCompletionSource<Screen>(TaskCreationOptions.RunContinuationsAsynchronously);
             var selectedSong = new TaskCompletionSource<Song>(TaskCreationOptions.RunContinuationsAsynchronously);
             int saves = 0, selected = 0, retries = 0;
+            int active = 1, gameplay = 0, pauses = 0;
             string last = "";
             using var loop = new MonitorLoop(() => db, () => pref, f =>
             {
@@ -97,6 +99,12 @@ internal static class PlaybackProbe
                 if (f.Layout.Kind == Screen.Loading && f.SelectedSong != null) selectedSong.TrySetResult(f.SelectedSong);
                 if (f.Layout.Kind == Screen.Select) Interlocked.Increment(ref selected);
                 if (f.Layout.IsResult) onResult.TrySetResult(f.Layout.Kind);
+                if (focusPlay != null)
+                {
+                    if (f.Failure != null) throw new Exception(f.Failure);
+                    if (f.InPlay) Interlocked.Increment(ref gameplay);
+                    if (f.Suspended) Interlocked.Increment(ref pauses);
+                }
             }, p =>
             {
                 if (resultShortcut)
@@ -118,11 +126,40 @@ internal static class PlaybackProbe
                 SaveCapture(p,open);
                 Console.WriteLine($"SAVE {p.Name} {p.Button} {p.Judge} {p.Rate} MC={p.Mc}");
                 if (Interlocked.Increment(ref saves) == 1 && expectedNick == null) done.TrySetResult();
-            }, () => handle, () => handle,store.LeaveResult);
+            }, () => handle, () => Volatile.Read(ref active) == 1 ? handle : IntPtr.Zero,store.LeaveResult);
             animator.Start();
             var monitor = Task.Run(() => loop.Run(cts.Token));
             try
             {
+                if (focusPlay != null)
+                {
+                    async Task Wait(Func<bool> observed)
+                    {
+                        for (int i=0; i<200 && !observed(); i++) await Task.Delay(25);
+                        if (!observed()) throw new Exception("missing focus transition " + last);
+                    }
+                    var final = new BitmapImage(new Uri(Path.GetFullPath(result)));
+                    var menu = new BitmapImage(new Uri(Path.GetFullPath(select)));
+                    await Wait(()=>gameplay>=2);
+                    Volatile.Write(ref active,0);
+                    await Wait(()=>pauses==1);
+                    int prior = gameplay;
+                    Volatile.Write(ref active,1);
+                    await Wait(()=>gameplay>=prior+2);
+                    Volatile.Write(ref active,0);
+                    await Wait(()=>pauses==2);
+                    source.Source = final;
+                    await Task.Delay(480);
+                    if (saves != 0 || onResult.Task.IsCompleted) throw new Exception("background capture");
+                    Volatile.Write(ref active,1);
+                    await Task.Delay(165);
+                    source.Source = menu;
+                    await Wait(()=>selected>=2);
+                    if (saves != 1 || store.Recent(0,false).Count != 1) throw new Exception("missed or duplicate result");
+                    Console.WriteLine("PASS gameplay refocus, final-note blur, fast Enter, one save");
+                    exit = 0;
+                    return;
+                }
                 if (resultShortcut)
                 {
                     var screen = await onResult.Task.WaitAsync(TimeSpan.FromSeconds(5));

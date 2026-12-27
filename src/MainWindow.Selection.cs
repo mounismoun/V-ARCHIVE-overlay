@@ -9,9 +9,10 @@ namespace VTrack;
 public partial class MainWindow
 {
     bool editingKey, registered, keyConflict;
+    long lastShortcutScreen = -10000, retryShortcutAt;
     Task? sendingSelection;
     string? lastManualResult;
-    sealed record Notice(int Profile, string Title, string Text, long Until);
+    sealed record Notice(int Profile, string Title, string Text, long Until, bool ResultOnly);
     Notice? notice;
 
     static string ShortcutLabel(Preferences cfg)
@@ -69,34 +70,43 @@ public partial class MainWindow
         if (registered) Desktop.ReleaseSelection(handle);
         registered = keyConflict = false;
     }
+    internal static bool CanBind(Feed feed, int key, long sinceSupported) =>
+        feed.ShortcutScreen || feed.Layout.Kind == Screen.Other && !feed.InPlay &&
+        (key == 0x2D || sinceSupported < 650 || feed.Width is > 0 and < 1280 || feed.Height is > 0 and < 720);
+
     void UpdateShortcut()
     {
         if (test) return;
         var cfg = preferences;
+        long now = Environment.TickCount64;
+        if (lastFeed is { ShortcutScreen:true }) lastShortcutScreen = now;
         if (editingKey || editAccount || !cfg.ShowOverlay || cfg.Profile <= 0 ||
-            lastFeed is not { Width: > 0 } feed || feed.Hwnd == 0 || Desktop.GetForegroundWindow() != feed.Hwnd ||
-            feed.Layout.Kind is not (Screen.Select or Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup) &&
-            !(feed.Layout.Kind == Screen.Other && feed.Layout.ObservedGear == 0 &&
-                (feed.Width < 1280 || feed.Height < 720)))
+            lastFeed is not { } feed || feed.Hwnd == 0 || Desktop.GetForegroundWindow() != feed.Hwnd ||
+            !CanBind(feed,cfg.SelectionKey,now-lastShortcutScreen))
         {
             ReleaseShortcut();
             return;
         }
-        if (registered || keyConflict) return;
+        if (registered || keyConflict && now < retryShortcutAt) return;
         registered = Desktop.RegisterSelection(handle,cfg.SelectionModifiers,cfg.SelectionKey);
         if (!registered)
         {
-            keyConflict = true;
-            ShowNotice("단축키 사용 불가",$"{ShortcutLabel(cfg)} 키가 이미 사용 중입니다. 설정에서 기록 전송 단축키를 변경해 주세요.");
+            retryShortcutAt = now+2000;
+            if (!keyConflict) ShowNotice("단축키 사용 불가",$"{ShortcutLabel(cfg)} 키가 이미 사용 중입니다. 설정에서 기록 전송 단축키를 변경해 주세요.");
         }
+        keyConflict = !registered;
     }
     IntPtr ShortcutHook(IntPtr hwnd,int msg,IntPtr wParam,IntPtr lParam,ref bool handled)
     {
         if (!Desktop.IsSelectionKey(msg,wParam) || !registered) return IntPtr.Zero;
         handled = true;
         if (!closing && !editAccount && preferences.ShowOverlay && lastFeed is { } f &&
-            f.Hwnd == Desktop.GetForegroundWindow() && sendingSelection?.IsCompleted != false)
-            sendingSelection = SubmitSelection(f,preferences);
+            f.Hwnd == Desktop.GetForegroundWindow())
+        {
+            if (sendingSelection?.IsCompleted == false)
+                ShowNotice("기록 처리 중","앞서 요청한 기록을 확인하고 있습니다. 중복 전송하지 않습니다.");
+            else sendingSelection = SubmitSelection(f,preferences);
+        }
         return IntPtr.Zero;
     }
 
@@ -130,7 +140,7 @@ public partial class MainWindow
             try
             {
                 if (cfg.Profile != preferences.Profile || !preferences.ShowOverlay || editAccount ||
-                    Desktop.GetForegroundWindow() != frame.Hwnd || frame.Layout.IsResult && cfg.GameNick != preferences.GameNick)
+                    Desktop.GetForegroundWindow() != frame.Hwnd || score.ResultId != null && cfg.GameNick != preferences.GameNick)
                     throw new InvalidDataException("게임 창이나 설정이 변경되어 등록을 취소했습니다.");
                 ShowNotice("V-ARCHIVE 전송 중",score.Detail,30);
                 updated = await sync.SendSelection(score,cfg,catalog,ct);
@@ -146,10 +156,10 @@ public partial class MainWindow
         }
     }
 
-    void ShowNotice(string title,string text,int seconds = 8)
+    void ShowNotice(string title,string text,int seconds = 8,bool resultOnly = false)
     {
         if (!preferences.ShowOverlay || editAccount || closing) return;
-        notice = new(preferences.Profile,title,text,Environment.TickCount64 + seconds*1000L);
+        notice = new(preferences.Profile,title,text,Environment.TickCount64 + seconds*1000L,resultOnly);
         DrawOverlay();
     }
 }

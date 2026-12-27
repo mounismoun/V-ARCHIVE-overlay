@@ -42,8 +42,10 @@ public partial class MainWindow
         Ui(() =>
         {
             lastFeed = f;
-            if (f.Layout.Kind is Recognition.Screen.Loading or Recognition.Screen.Round || f.Hwnd == 0) notice = null;
-            if (f.Failure != null) ShowNotice("화면 인식 확인 필요",f.Failure);
+            if (f.Layout.Kind == Recognition.Screen.Loading || f.InPlay || f.Hwnd == 0 ||
+                notice?.ResultOnly == true && !f.Layout.IsResult && !f.Suspended) notice = null;
+            UpdateShortcut();
+            if (f.Failure != null) ShowNotice("화면 인식 확인 필요",f.Failure,resultOnly:f.Layout.IsResult);
             if (f.Layout.Kind == Recognition.Screen.Loading) result.Clear();
             if (f.Width > 0 || f.Hwnd == 0)
                 ShowTrack(f.SelectedSong);
@@ -121,7 +123,8 @@ public partial class MainWindow
         var now = Environment.TickCount64;
         var feed = lastFeed;
         if (pref.ShowOverlay && !editAccount && notice is { } msg && msg.Profile == pref.Profile && msg.Until > now &&
-            feed != null && feed.Hwnd != 0 && Desktop.GetForegroundWindow() == feed.Hwnd)
+            feed != null && !feed.InPlay && (!msg.ResultOnly || feed.Layout.IsResult) &&
+            feed.Hwnd != 0 && Desktop.GetForegroundWindow() == feed.Hwnd)
         {
             string key = $"message/{msg.Until}/{msg.Title}";
             if (hudKey != key) { overlay.PopulateMessage(msg.Title,msg.Text); hudKey = key; }
@@ -140,7 +143,7 @@ public partial class MainWindow
             feed.Hwnd == 0 || Desktop.GetForegroundWindow() != feed.Hwnd || result.Current.Play.Profile != pref.Profile)
         {
             if (overlay.IsVisible) overlay.Hide();
-            if (feed?.Hwnd != Desktop.GetForegroundWindow() || !result.Visible(now)) result.Clear();
+            if (!result.Visible(now)) result.Clear();
             hudKey = null;
             return;
         }

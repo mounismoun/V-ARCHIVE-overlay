@@ -15,6 +15,24 @@ internal static partial class Program
         var other = new Layout(Screen.Other, default, 0);
         var board = new Layout(Screen.Round, new(400, 140, 228, 407), 1);
         var summary = new Layout(Screen.MatchResult, new(0, 0, 1920, 1080), 0);
+        using (var menu = new Mat(1440,2560,MatType.CV_8UC3,Scalar.All(12)))
+        {
+            // A monochrome selection banner and a covered top-left corner.
+            foreach (var box in new[] {new Rect(12,12,380,120), new Rect(125,175,70,94),
+                new Rect(108,1357,59,32), new Rect(323,1357,59,32), new Rect(727,218,52,32),
+                new Rect(744,1069,52,32), new Rect(949,711,40,80)})
+                Cv2.Rectangle(menu,box,Scalar.All(210),-1);
+            Check(LayoutFinder.Find(menu).Kind == Screen.Select,"selection ignores animated banner and corner");
+            Cv2.Rectangle(menu,new Rect(741,1065,60,40),Scalar.All(0),-1);
+            Check(LayoutFinder.Find(menu).Kind != Screen.Select,"require selection controls");
+        }
+        using (var bga = new Mat(1440,2560,MatType.CV_8UC3,Scalar.All(12)))
+        {
+            foreach (var box in new[] {new Rect(1186,806,188,47),new Rect(1044,950,472,110),
+                new Rect(102,38,72,90),new Rect(124,314,110,37),new Rect(1045,907,60,40),new Rect(938,108,60,38)})
+                Cv2.Rectangle(bga,box,Scalar.All(240),-1);
+            Check(LayoutFinder.Find(bga).Kind != Screen.Freestyle,"bright BGA without BREAK is not a result");
+        }
         blank.Observe(result, new Play { Judge = "NM" }, 0);
         blank.Observe(other, null, 300);
         Check(blank.Observe(other, null, 1750).Count == 0, "ignore invalid splash");
@@ -67,6 +85,21 @@ internal static partial class Program
         hud.Refresh(queued with { Status = States.Posted },7300);
         Check(hud.Visible(7400) && hud.Current!.Status == States.Posted && !hud.Visible(8100),"update within fixed duration");
         hud.Saved(queued,9000);
+        var inactive = new Feed(1,"게임 비활성",Suspended:true);
+        hud.Observe(inactive);
+        hud.Observe(new Feed(1,"",1920,1080,result,Settled:true));
+        Check(hud.Visible(9550) && !hud.Visible(17000),"refocus restores HUD without extending timer");
+        var transition = new Feed(1,"",1920,1080,other);
+        Check(MainWindow.CanBind(inactive,0x2D,1200) && MainWindow.CanBind(transition,0x2D,1200),
+            "Insert available on return before classification");
+        Check(MainWindow.CanBind(transition,0x75,200) && !MainWindow.CanBind(transition,0x75,900),
+            "custom keys tolerate transient menu misses");
+        var gear = transition with { Layout=other with { ObservedGear=2 } };
+        Check(gear.InPlay && !MainWindow.CanBind(gear,0x2D,50) && !MainWindow.CanBind(gear,0x75,50),
+            "gameplay releases shortcuts even within grace");
+        hud.Observe(gear);
+        Check(!hud.Visible(9600),"gear clears stale result");
+        hud.Saved(queued,9700);
         hud.Observe(new Feed(1,"",1920,1080,board));
         Check(hud.Id == null,"do not show a stale score");
         hud.Saved(queued with { Status=States.Review },9800);

@@ -29,6 +29,7 @@ internal static class LayoutFinder
         {
             foreach (var r in Frames(img))
             {
+                if (Selection(img, r)) return r with { Kind = Screen.Select };
                 if (ScorePanel(img, r, 626) && ScorePanel(img, r, 1933))
                     return r with { Kind = Screen.OpenDuel };
                 if (ScorePanel(img, r, 490) && HasEdges(img, r.Field(1070, 152, 420, 85))
@@ -36,10 +37,38 @@ internal static class LayoutFinder
                     return r with { Kind = Screen.OpenGroup };
                 if (White(img, r.Field(1186, 806, 188, 47)) < .075 || White(img, r.Field(1044, 950, 472, 110)) < .08) continue;
                 if (White(img, r.Field(102, 38, 72, 90, true)) < .11 || !HasEdges(img, r.Field(124, 314, 322, 37, true))) continue;
-                if (HasEdges(img, r.Field(1045, 907, 130, 40)) && HasEdges(img, r.Field(938, 108, 136, 38))) return r;
+                if (HasEdges(img, r.Field(1045, 907, 130, 40)) && HasEdges(img, r.Field(938, 108, 136, 38)) &&
+                    BreakLabel(img,r)) return r;
             }
         }
         return RoundOrPlay(img, gear);
+    }
+
+    // The animated BUTTON banner and the top-left mode icon change with theme and background.
+    // Anchor the menu on the navigation keys, Tab/Space and the selected jacket instead.
+    static bool Selection(Mat img, Layout r)
+    {
+        bool Key(int x, int y, int w, int h)
+        {
+            var box = r.Field(x,y,w,h,true);
+            return White(img,box) >= .09 && HasEdges(img,box);
+        }
+        return Key(103,1350,68,48) && Key(318,1350,68,48) &&
+            White(img,r.Field(520,1350,300,48,true)) < .04 &&
+            White(img,r.Field(95,224,85,88,true)) > .055 &&
+            Key(724,215,60,41) && Key(741,1065,60,40) &&
+            HasEdges(img,r.Field(947,711,79,80));
+    }
+
+    // Bright notes and BGA can light up both numeric regions during play.
+    static bool BreakLabel(Mat img, Layout r)
+    {
+        var rect = r.Field(1430,228,130,86);
+        if (!Inside(img,rect)) return false;
+        using var box = new Mat(img,rect);
+        using var mask = new Mat();
+        Cv2.InRange(box,new Scalar(0,0,120),new Scalar(115,135,255),mask);
+        return Cv2.CountNonZero(mask) > .015 * box.Total();
     }
 
     // The central score appears before the controls, DJ POWER number and MC stamp.
@@ -165,20 +194,6 @@ internal static class LayoutFinder
             panel = lay with { Gear = g };
         }
         if (panel != null) return panel.Value;
-        // Freestyle selection has a bright cyan highlight on the right, jacket and difficulty tabs on the left.
-        if (img.Width >= img.Height)
-            foreach (var game in Frames(img))
-            {
-                if (White(img, game.Field(95, 224, 85, 88, true)) <= .055 || White(img, game.Field(100, 34, 75, 94, true)) >= .08) continue;
-                // A colourful reward card is not a song list. Require the navigation keys too.
-                if (White(img, game.Field(103, 1350, 68, 48, true)) < .09 ||
-                    White(img, game.Field(318, 1350, 68, 48, true)) < .09) continue;
-                using var stripe = new Mat(img, game.Field(80, 217, 740, 86, true));
-                using var vivid = stripe.CvtColor(ColorConversionCodes.BGR2HSV);
-                using var mask = new Mat();
-                Cv2.InRange(vivid, new Scalar(0, 107, 122), new Scalar(180, 255, 255), mask);
-                if (Cv2.CountNonZero(mask) > stripe.Total() * .15) return game with { Kind = Screen.Select };
-            }
         return new Layout(Screen.Other, new Rect(0, 0, img.Width, img.Height), g) { ObservedGear = observedGear };
     }
     // The final scoreboard stacks wide ROUND banners over white song strips in the middle.

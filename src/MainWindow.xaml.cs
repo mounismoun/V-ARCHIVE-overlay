@@ -22,7 +22,7 @@ public partial class MainWindow : Window
     readonly Overlay overlay;
     readonly ResultStatus result = new();
     readonly CancellationTokenSource lifetime = new();
-    readonly DispatcherTimer hudTimer = new() { Interval = TimeSpan.FromMilliseconds(110) };
+    readonly DispatcherTimer hudTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     readonly DispatcherTimer toastTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMinutes(1) };
     readonly string sessionId = Guid.NewGuid().ToString("N");

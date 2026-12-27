@@ -17,6 +17,12 @@ internal static class Recheck
         using var image = Cv2.ImDecode(bytes,ImreadModes.Color);
         if (image.Empty()) return null;
         var read = analyzer.Read(image,catalog,cfg).Result;
+        // Older builds could lose both fields together on the Enter fade. Fill only
+        // missing values on explicit retry of a fully verified, otherwise identical play.
+        if (explicitRetry && !p.Battle && !p.Conflict && p.Ended && !p.AwaitingReveal &&
+            p.StableReadings >= 1 && p.Breaks == null && p.Mc == null &&
+            read != null && p.Title == read.Title && Tracker.VerifiedFrame(read))
+            p = p with { Breaks = read.Breaks, Mc = read.Mc };
         if (read is not { Title: not null, Conflict: false } || p.Round != read.Round ||
             p.OpenMatch != read.OpenMatch || p.Button != read.Button || p.Pattern != read.Pattern ||
             read.Rate != p.Rate || p.Breaks != read.Breaks || p.Side != read.Side ||

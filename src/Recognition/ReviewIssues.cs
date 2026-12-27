@@ -9,6 +9,8 @@ internal static class ReviewIssues
             return "리절트 연출 완료를 확인하지 못했습니다. 아이템 창이 있으면 닫고 하단 조작 안내와 점수가 모두 나올 때까지 기다려 주세요.";
         if (p.Conflict) return $"{p.SongCheck}\n곡 이동이 끝난 뒤 확인하거나 설정에서 곡 DB·재킷을 갱신해 주세요.";
         if (p.Battle) return p.Reason + "\n검토함에서 본인 위치와 판정, 결과 화면을 확인해 주세요.";
+        if (p.Breaks == null && p.Mc == null)
+            return "BREAK 횟수를 확인하지 못했습니다. 화면이 어두워지기 전 중앙과 왼쪽 판정표의 붉은 숫자가 모두 보이게 해 주세요.";
         if (p.Mc == null)
             return p.Breaks == 0 ? Combo(p.Breaks,p.Rate) + " 확인 실패. BREAK 0만으로 맥스 콤보를 확정할 수 없습니다. 배지가 보일 때까지 기다려 주세요." :
                 "BREAK 횟수와 콤보 표시를 대조하지 못했습니다. 붉은 BREAK 숫자와 콤보 배지 영역이 가려졌는지 확인해 주세요.";

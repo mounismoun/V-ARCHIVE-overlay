@@ -28,7 +28,7 @@ internal sealed partial class Analyzer
         if (Math.Min(image.Width * 9 / 16, image.Height) < 720)
             throw new InvalidDataException($"현재 {image.Width}×{image.Height}에서는 선곡 기록의 작은 숫자를 검증할 수 없습니다. 1280×720 이상으로 변경해 주세요.");
         if (layout.Kind != Screen.Select)
-            throw new InvalidDataException($"프리스타일 선곡 화면을 찾지 못했습니다({image.Width}×{image.Height}). 창을 가리지 말고 곡 목록과 왼쪽 기록이 보일 때 다시 눌러 주세요.");
+            throw new InvalidDataException($"선곡 화면을 확인하지 못했습니다({image.Width}×{image.Height}). 곡 목록과 하단 선택 키 안내가 모두 표시되면 다시 눌러 주세요.");
         Mat Crop(int x, int y, int w, int h, bool left = true)
         {
             var rect = layout.Field(x,y,w,h,left);
@@ -43,8 +43,10 @@ internal sealed partial class Analyzer
         using var title = Crop(1036,720,995,60,false);
         using var artist = Crop(116,410,650,44);
         var text = FindSong(title,artist,db);
-        if (!text.Certain || text.Song?.Title != song.Title)
-            throw new InvalidDataException($"선곡 행의 곡명과 재킷을 대조할 수 없습니다. 재킷 후보는 {song.Name}입니다. 곡 이동이 끝난 뒤 다시 눌러 주세요.");
+        if (!text.Certain)
+            throw new InvalidDataException($"재킷은 {song.Name}으로 인식했지만 곡명을 두 번 정확히 읽지 못했습니다. 선택 행의 글자가 선명할 때 다시 눌러 주세요.");
+        if (text.Song?.Title != song.Title)
+            throw new InvalidDataException($"선택 행의 곡명({text.Label})과 재킷({song.Name})이 다릅니다. 곡 이동이 끝난 뒤 다시 눌러 주세요.");
         using var key = Crop(112,193,100,96);
         var (button, certain) = Button(key);
         if (!certain || button == null) throw new InvalidDataException("왼쪽 위 버튼 수를 읽지 못했습니다. 4·5·6·8 BUTTON 표시가 보이는지 확인해 주세요.");

@@ -27,6 +27,7 @@ internal static partial class Program
         if (args[0] == "--conflict-playback") return PlaybackProbe.Run(args[1], args[1], conflictingImage: args[2]);
         if (args[0] == "--open-playback") return PlaybackProbe.Run(args[1], args[2], true);
         if (args[0] == "--selection-playback") return PlaybackProbe.Run(args[1], args[1],selectionJackets:args[2]);
+        if (args[0] == "--focus-playback") return PlaybackProbe.Run(args[1],args[2],selectionJackets:args[3],focusPlay:args[4]);
         if (args[0] == "--result-shortcut") return PlaybackProbe.Run(args[1], args[1],selectionJackets:args[2],resultShortcut:true);
         if (args[0] == "--gear") return GearCases(args[1], args[2]);
         if (args[0] == "--online") return Online(args[1], args[2], args[3]);
@@ -67,6 +68,14 @@ internal static partial class Program
             var tracker = new Recognition.Tracker();
             var result = tracker.Observe(read.Layout,read.Result,0).Single();
             Check(result.CanAuto(cfg) && result.StableReadings == 1 && tracker.Flush()==null, "single result");
+            if (args.Length > 3)
+            {
+                Check(result.Breaks == int.Parse(args[3]),"BREAK count");
+                using var obscured = image.Clone();
+                Cv2.Rectangle(obscured,read.Layout.Field(468,813,100,39,true),Scalar.All(0),-1);
+                Check(engine.Read(obscured,db,cfg).Result is {Trusted:false,Breaks:null},
+                    "faded BREAK needs agreement with the details panel");
+            }
             Console.WriteLine($"PASS quick result {read.Detail} · {result.StableReadings} frame");
             var dir = Scratch();
             try
@@ -75,10 +84,20 @@ internal static partial class Program
                 store.Settings = cfg;
                 var old = result with { Trusted=false, Reason="표본 부족 · 최종 기록 확인",
                     Picture=new(File.ReadAllBytes(args[2]),result.At,"result") };
+                if (args.Length > 3) old = old with { Breaks=null, Mc=null, Reason="BREAK 횟수 확인 필요" };
                 store.Save(old,db,true,false);
                 store.Attach(old);
-                Check(Recheck.Read(store,db,cfg,old,engine)?.Trusted == false &&
-                    Recheck.Read(store,db,cfg,old,engine,true)?.CanAuto(cfg)==true,"explicit retry only");
+                var restored = Recheck.Read(store,db,cfg,old,engine,true);
+                Check(Recheck.Read(store,db,cfg,old,engine)?.Trusted != true && restored?.CanAuto(cfg)==true &&
+                    restored.Breaks == result.Breaks && restored.Mc == result.Mc,"explicit retry only");
+                if (args.Length > 3)
+                {
+                    Check(Recheck.Read(store,db,cfg,old with {Breaks=0,Mc=true},engine,true)==null &&
+                        Recheck.Read(store,db,cfg,old with {Raw=old.Raw+1},engine,true)==null,"no overwrite or score change");
+                    Check(store.Save(restored!,db,false,true,true)?.Status == Storage.States.Pending &&
+                        store.Counts(7).Pending==1 && store.Counts(7).Review==0 &&
+                        Recheck.Read(store,db,cfg,old,engine,true)==null,"promote once, temporary queue only");
+                }
                 Console.WriteLine("PASS verified original, explicit retry only");
             }
             finally { Clean(dir); }
@@ -92,7 +111,7 @@ internal static partial class Program
             foreach (var file in args.Skip(2))
             {
                 using var original = Cv2.ImRead(file);
-                foreach (int h in new[] {original.Height,1080,720,540})
+                foreach (int h in new[] {original.Height,1440,1080,720,540}.Distinct())
                 {
                     using var frame = h == original.Height ? original.Clone() :
                         original.Resize(new Size(h*16/9,h),0,0,InterpolationFlags.Area);
