@@ -19,7 +19,7 @@ internal static class ReviewIssues
         if (p.Conflict) return $"{p.SongCheck}\n곡 이동이 끝난 뒤 확인하거나 설정에서 곡 DB·재킷을 갱신해 주세요.";
         if (p.Round != null && p.Reason == RoundState.ComboIssue && p.Breaks == 0 && p.Mc == null)
             return "BREAK 0은 확인했지만 본인 기어의 콤보 종료 연출을 확인하지 못했습니다. 검토함에서 원본 재판독을 시도해 주세요.";
-        if (p.Battle) return p.Reason + "\n검토함에서 본인 위치와 판정, 결과 화면을 확인해 주세요.";
+        if (p.Battle) return Describe(p,p.Reason) + "\n검토함에서 본인 위치와 판정, 결과 화면을 확인해 주세요.";
         if (p.Breaks == null && p.Mc == null)
             return "BREAK 횟수를 확인하지 못했습니다. 화면이 어두워지기 전 중앙과 왼쪽 판정표의 붉은 숫자가 모두 보이게 해 주세요.";
         if (p.Mc == null)
@@ -53,6 +53,10 @@ internal static class ReviewIssues
     public static string Describe(Play p, string reason)
     {
         if (p.Conflict) return $"곡명과 재킷이 일치하지 않습니다.\n{p.SongCheck}";
+        if (p.OpenMatch && p.StableReadings < Required && string.IsNullOrWhiteSpace(reason))
+            return $"오픈 매치 결과를 {p.StableReadings}/{Required}회 확인했습니다. 하단 확인 버튼이 보일 때까지 기다려 주세요.";
+        if (p.Battle && p.ChartDetail != null && reason.Contains(RoundState.ChartIssue))
+            return reason + "\n" + p.ChartDetail;
         if (p.Battle || p.Source != "live") return reason;
         var lines = new List<string>();
         if (reason.StartsWith("원본 재판독 ·") || reason == "표본 부족 · 최종 기록 확인" ||

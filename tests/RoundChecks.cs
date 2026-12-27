@@ -116,6 +116,63 @@ internal static partial class Program
             t.ObserveSummary(s,[row],m);
             return t.ObserveSummary(s,[row],m+300).Single();
         }
+        var unknown = plain with { Round=null };
+        foreach (string mode in new[]{"vs","ladder"})
+        {
+            var t = Mode(mode);
+            t.Observe(b,unknown,700); t.Observe(b,unknown,950);
+            Check(t.Current?.Round==null && t.NeedSummary && t.WantRow(2),"retain unnumbered board");
+            Check(t.ObserveSummary(s,[Score(2)],1200).Count==0,"one row is not proof");
+            var resolved=t.ObserveSummary(s,[Score(2)],1500).Single();
+            Check(resolved.Round==2 && resolved.CanAuto(cfg) && !t.NeedSummary &&
+                t.ObserveSummary(s,[Score(2)],1800).Count==0,"bind once to a unique score row");
+
+            t = Mode(mode);
+            t.Observe(b,unknown,700); t.Observe(b,unknown,950);
+            var id=t.Current!.Id;
+            t.Observe(b,plain,1200); t.Observe(b,plain,1500);
+            Check(t.Current is {Round:1} && t.Current.Id==id,"late header keeps the same attempt");
+            t.Observe(b,unknown,1800);
+            Check(t.Current is {Round:1} && t.Current.Id==id,"missing header keeps known round");
+
+            t=Mode(mode);
+            t.Observe(b,unknown,700); t.Observe(b,unknown,950);
+            var pending=t.ObserveSummary(s,[Score(1),Score(2)],1200).Single();
+            Check(!pending.Trusted && pending.Round==null &&
+                t.ObserveSummary(s,[Score(1),Score(2)],1500).Count==0,"identical rounds stay in review");
+            var scratch=Scratch();
+            try
+            {
+                using var store=new Store(scratch);
+                store.Settings=cfg;
+                Check(store.Save(pending,db,true,false)?.Status==States.Review,"store unresolved panel");
+                var different=Score(2) with {Left=new("",null,null,Raw:932617)};
+                t.ObserveSummary(s,[Score(1),different],1800);
+                var recovered=t.ObserveSummary(s,[Score(1),different],2100).Single();
+                Check(recovered.Id==pending.Id && recovered.Round==1 && recovered.Trusted &&
+                    store.Save(recovered,db,false,true)?.Status==States.Pending &&
+                    store.Save(recovered,db,false,true)==null && store.Counts(7)==(1,0,1),"promote provisional slot once");
+            }
+            finally {Clean(scratch);}
+
+            t=Mode(mode);
+            t.Observe(b,unknown,700); t.Observe(b,unknown,950);
+            var wrong=Score(1) with {Pattern="SC"};
+            Check(t.ObserveSummary(s,[wrong],1200).Count==0,"partial table does not immediately show a failure");
+            var rejected=Enumerable.Range(1,5).SelectMany(k=>t.ObserveSummary(s,[wrong],1200+k*200)).Single();
+            Check(!rejected.Trusted && rejected.Round==null,"wrong chart cannot bind");
+            t=Mode(mode);
+            t.Observe(b,plain,700); t.Observe(b,plain,950);
+            var early=Score(1) with {Pattern=null};
+            t.ObserveSummary(s,[early],1200);
+            var issue=t.ObserveSummary(s,[early],1500).Single();
+            Check(issue.ChartDetail?.Contains("난이도")==true && !issue.Trusted,"specific result OCR issue");
+            t.Observe(b,Panel(2),2100); t.Observe(b,Panel(2),2400);
+            t.ObserveSummary(s,[Score(1),Score(2)],3000);
+            var later=t.ObserveSummary(s,[Score(1),Score(2)],3300);
+            Check(later.Count==2 && later.All(p=>p.Trusted) && later.Any(p=>p.Id==issue.Id && p.Late),
+                "a cumulative table can resolve an older chart");
+        }
         var hidden = plain with { Judge=null,CleanGap=true };
         Check(Pair(Enumerable.Repeat(hidden,5)) is { Judge:"NM",Trusted:true },"five clear readings over one second");
         Check(Pair(Enumerable.Repeat(hidden,4)) is { Judge:null,Trusted:false },"short gap not normal");

@@ -43,8 +43,8 @@ internal static partial class Program
                 dc.PushTransform(new TranslateTransform(position switch { 1=>100,2=>732,_=>1364 },130));
                 dc.PushTransform(new ScaleTransform(2,2));
                 Box(new SolidColorBrush(Color.FromRgb(10,20,37)),0,0,228,407);
-                Box(red,3,3,222,31);
-                Line($"ROUND {round}",67,10,94,16);
+                if (round >= 0) Box(red,3,3,222,31);
+                if (round > 0) Line($"ROUND {round}",67,10,94,16);
                 Line("DIE IN",54,39,34,10);
                 Line("TAK, Sobrem",54,55,64,9);
                 Line("6B",8,89,17,10);
@@ -95,10 +95,11 @@ internal static partial class Program
             var row = summary.Result;
             Console.WriteLine($"summary {width}: {summary.Detail} {row?.ChartLabel} chart={row?.ChartSeen}");
             foreach(var (pos,judge) in new[] { (1,"HD"),(2,"MX"),(3,"NM"),(2,"masked"),
-                (1,"bright"),(1,"covered"),(1,"letters") })
+                (1,"bright"),(1,"covered"),(1,"letters"),(1,"blank"),(2,"no-bar"),(3,"no-bar") })
             {
                 total++;
-                using var img = BoardSample(width,pos,judge,false);
+                int round=judge switch { "blank"=>0,"no-bar"=>-1,_=>1 };
+                using var img = BoardSample(width,pos,judge,false,round);
                 var match = engine.Read(img,db,cfg);
                 var p = match.Result;
                 var tracker = new Tracker();
@@ -107,10 +108,11 @@ internal static partial class Program
                 for(int i=0;i<5;i++) tracker.Observe(match.Layout,p,1000+i*260);
                 tracker.ObserveSummary(summary.Layout,summary.Rounds ?? [],2400);
                 var saved = tracker.ObserveSummary(summary.Layout,summary.Rounds ?? [],2700).SingleOrDefault();
-                string? expected = judge switch { "bright" => "NM", "masked" or "covered" or "letters" => null, _ => judge };
+                string? expected = judge switch { "bright" or "blank" or "no-bar" => "NM", "masked" or "covered" or "letters" => null, _ => judge };
                 if (saved is { Rate:9326,Breaks:1,Mc:false,Side:1,ResultsMatched:true } &&
+                    (round > 0 || p?.Round == null && saved.Round == 1) &&
                     saved.Judge == expected && (expected==null ? !saved.Trusted : saved.CanAuto(cfg))) passed++;
-                else Console.WriteLine($"Mismatch {width} {judge} {match.Detail} brk={p?.Left?.Breaks}/{p?.Right?.Breaks} lead={p?.Lead}/{p?.Leader} gap={p?.CleanGap} chart={p?.ChartSeen} side={p?.Side} {saved?.Reason}");
+                else Console.WriteLine($"Mismatch {width} {judge} {match.Layout.Frame.X}/{match.Layout.Frame.Y} {match.Layout.Frame.Width}x{match.Layout.Frame.Height} {match.Detail} brk={p?.Left?.Breaks}/{p?.Right?.Breaks} lead={p?.Lead}/{p?.Leader} gap={p?.CleanGap} chart={p?.ChartSeen} side={p?.Side} {saved?.Reason}");
             }
         }
         Console.WriteLine($"OCR panel and cumulative scores {passed}/{total}");

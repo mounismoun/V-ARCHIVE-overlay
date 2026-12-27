@@ -162,6 +162,7 @@ internal record Play
     public int? Lead { get; init; }
     public int Leader { get; init; }
     public bool ChartSeen { get; init; }
+    public string? ChartDetail { get; init; }
     public bool IdentitySeen { get; init; }
     public bool ResultsMatched { get; init; }
     public string Player { get; init; } = "";
@@ -172,6 +173,8 @@ internal record Play
     [JsonIgnore] public bool CleanGap { get; init; }
     [JsonIgnore] public bool AmbiguousSide { get; init; }
     [JsonIgnore] public bool JudgeClash { get; init; }
+    [JsonIgnore] public bool BadgeTextSeen { get; init; }
+    [JsonIgnore] public bool OpenControls { get; init; }
     [JsonIgnore] public bool Provisional { get; init; }
     [JsonIgnore] public bool Late { get; init; }
     [JsonIgnore] public bool ShortResult { get; init; }
@@ -194,7 +197,8 @@ internal record Play
         MatchMode switch { "ladder" => "래더", "vs" => "VS", _ => "대전" };
     [JsonIgnore] public string Mode => Round is int n ? $"{Category} R{n}" + (Attempt > 1 ? $" · 재경기 {Attempt - 1}" : "") : Category;
     [JsonIgnore] public bool HasReading => Battle
-        ? (OpenMatch || Round is >= 1 and <= 9) && (Left?.Rate != null || Right?.Rate != null || Rate != null ||
+        ? (OpenMatch || Round is >= 1 and <= 9 || Round == null && Left != null && Right != null && Title != null) &&
+            (Left?.Rate != null || Right?.Rate != null || Rate != null ||
             (Round != null && Title != null && Left?.Raw != null && Right?.Raw != null))
             && (Title != null || Button != null || Left?.Button != null || Right?.Button != null ||
                 (Judge != null && Left?.Rate != null && Right?.Rate != null))

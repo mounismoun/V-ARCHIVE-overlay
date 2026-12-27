@@ -3,8 +3,8 @@ using VTrack.Storage;
 
 namespace VTrack.Recognition;
 
-// Re-read only a DB-linked original. One fully verified Freestyle frame may
-// qualify on explicit retry, never as a substitute for online identity or round evidence.
+// Inbox retries require DB-linked originals. The live chart retry uses the matching
+// panel and summary before saving. Neither path can replace online identity proof.
 internal static class Recheck
 {
     internal readonly record struct BatchResult(int Processed, int Queued, int Skipped, int Errors);
@@ -53,6 +53,31 @@ internal static class Recheck
         var captures = store.Captures(cfg.Profile,p.Id);
         var original = captures.FirstOrDefault(c => c.Kind == (p.Round == null ? "result" : "panel"));
         if (original == null || store.Original(original) is not { } bytes) return null;
+        return Verify(catalog,cfg,p,analyzer,explicitRetry,bytes,() =>
+            captures.FirstOrDefault(c => c.Kind == "summary") is { } summary ? store.Original(summary) : null);
+    }
+
+    // Only newly completed, otherwise verified rounds receive this one retry. Never
+    // scan unrelated inbox items or promote conflicting chart/identity readings.
+    internal static Play RetryChart(Play p,Catalog catalog,Preferences cfg,Analyzer analyzer)
+    {
+        if (p is not { Reason:RoundState.ChartIssue, Trusted:false, ChartSeen:false, Round:not null,
+            Picture.Kind:"panel", Summary.Kind:"summary", Ended:true, ResultsMatched:true, IdentitySeen:true } ||
+            p.Profile != cfg.Profile) return p;
+        try
+        {
+            return Verify(catalog,cfg,p,analyzer,true,p.Picture.Bytes,() => p.Summary.Bytes) ?? p;
+        }
+        catch (Exception ex) when (ex is OpenCVException or InvalidDataException or ArgumentException or
+            Microsoft.ML.OnnxRuntime.OnnxRuntimeException or OverflowException)
+        {
+            return p with { ChartDetail = p.ChartDetail + "\n원본 이미지 재판독에 실패했습니다." };
+        }
+    }
+
+    static Play? Verify(Catalog catalog,Preferences cfg,Play p,Analyzer analyzer,bool explicitRetry,
+        byte[] bytes,Func<byte[]?> summaryBytesForRound)
+    {
         using var image = Cv2.ImDecode(bytes,ImreadModes.Color);
         if (image.Empty()) return null;
         var scan = analyzer.Read(image,catalog,cfg);
@@ -63,7 +88,8 @@ internal static class Recheck
             p.StableReadings >= 1 && p.Breaks == null && p.Mc == null &&
             read != null && p.Title == read.Title && Tracker.VerifiedFrame(read))
             p = p with { Breaks = read.Breaks, Mc = read.Mc };
-        if (read is not { Title: not null, Conflict: false } || p.Round != read.Round ||
+        if (read is not { Title: not null, Conflict: false } ||
+            p.Round != read.Round && !(explicitRetry && p.Round != null && read.Round == null && scan.Layout.Kind == Screen.Round) ||
             p.OpenMatch != read.OpenMatch || (p.MatchMode == "team") != (read.MatchMode == "team") ||
             p.Button != read.Button || p.Pattern != read.Pattern ||
             read.Rate != p.Rate || p.Breaks != read.Breaks || p.Side != read.Side ||
@@ -76,8 +102,7 @@ internal static class Recheck
         {
             if (!p.Ended || !p.ResultsMatched || !p.IdentitySeen || p.Conflict || read.Title != p.Title ||
                 !read.IdentitySeen || !read.ChartSeen || read.JudgeClash || read.Jacket?.Agrees != true ||
-                scan.Layout.Kind != Screen.Round || captures.FirstOrDefault(c => c.Kind == "summary") is not { } summary ||
-                store.Original(summary) is not { } summaryBytes) return null;
+                scan.Layout.Kind != Screen.Round || summaryBytesForRound() is not { } summaryBytes) return null;
             var restored = RestoreRoundField(p,read,analyzer,image,scan.Layout);
             if (restored == null) return null;
             using var final = Cv2.ImDecode(summaryBytes,ImreadModes.Color);
@@ -87,11 +112,12 @@ internal static class Recheck
                 row.Button != p.Button || row.Pattern != p.Pattern || !RoundState.Aligned(read,row) ||
                 row.Left?.Raw != p.Left?.Raw || row.Right?.Raw != p.Right?.Raw ||
                 (p.Side == 1 ? row.Left?.Raw : row.Right?.Raw) != p.Raw) return null;
-            restored = restored with { Trusted = true, Reason = "" };
+            restored = restored with { Trusted = true, Reason = "", ChartDetail = null };
             return restored.CanAuto(cfg) && restored.Complete(catalog) ? restored : null;
         }
         bool enough = p.StableReadings >= ReviewIssues.Required ||
-            explicitRetry && p.StableReadings >= 1 && p.Title == read.Title && Tracker.VerifiedFrame(read);
+            explicitRetry && p.StableReadings >= 1 && p.Title == read.Title &&
+            (Tracker.VerifiedFrame(read) || Tracker.VerifiedOpen(read) && p.MainPanel == read.MainPanel && !p.Conflict);
         bool verified = p.Ended && !p.AwaitingReveal && p.Round == null && enough && read.Trusted && read.Jacket?.Agrees == true &&
             !p.Conflict && (p.Title == null || p.Title == read.Title) &&
             (!p.Battle || p.IdentitySeen && read.IdentitySeen && p.Player == read.Player);
@@ -116,8 +142,10 @@ internal static class Recheck
                 return p with { Mc = true };
             case RoundState.JudgeIssue when p.ChartSeen && p.Judge == null && read.Judge == null && read.CleanGap:
                 return p with { Judge = "NM" };
+            // NM was already established across live frames. A black end screen is
+            // inconclusive, not contradictory. Never infer a missing judge this way.
             case RoundState.ChartIssue when !p.ChartSeen &&
-                (p.Judge == "NM" ? read.CleanGap : read.Judge == p.Judge):
+                (p.Judge == "NM" ? read.Judge == null && !read.BadgeTextSeen : read.Judge == p.Judge):
                 return p with { ChartSeen = true };
             default:
                 return null;

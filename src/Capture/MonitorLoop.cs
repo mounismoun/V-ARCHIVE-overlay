@@ -369,7 +369,12 @@ internal sealed class MonitorLoop : IDisposable
                 var screen = Encode(game,"summary");
                 rows = rows.Select(r => r with { Summary = screen }).ToArray();
             }
-            actions.AddRange(tracker.ObserveSummary(layout,rows,f.Ms));
+            foreach (var play in tracker.ObserveSummary(layout,rows,f.Ms))
+            {
+                var checkedPlay = Recheck.RetryChart(play,songs(),cfg,analyzer);
+                if (checkedPlay.Trusted && !play.Trusted) tracker.ConfirmRetry(checkedPlay);
+                actions.Add(checkedPlay);
+            }
         }
         else
         {

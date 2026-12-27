@@ -69,6 +69,13 @@ internal sealed partial class Analyzer
         var own = side == 1 ? l.Data : side == 2 ? r.Data : null;
         bool trusted = own != null && side == named && named == marked && song.Certain &&
             (side == 1 ? l.Certain : r.Certain) && song.Song?.ChartAt(own.Button, own.Pattern) != null;
+        // In Open Match the final navigation bar has Space, F9 and Enter.
+        // Do not accept an early animation as a single verified frame.
+        bool Keycap(int x, int w)
+        {
+            var box = layout.Field(x,1376,w,33);
+            return LayoutFinder.HasEdges(img,box) && LayoutFinder.White(img,box) > .25;
+        }
         var play = new Play
         {
             Profile = prefs.Profile, OpenMatch = true, MainPanel = group, Ended = true,
@@ -78,6 +85,8 @@ internal sealed partial class Analyzer
             Mc = own?.Mc, Raw = own?.Raw, Left = l.Data, Right = r.Data, Side = side,
             IdentitySeen = side > 0 && named == side && marked == side, Player = prefs.GameNick,
             Trusted = trusted,
+            OpenControls = trusted && (side == 1 ? l.Local : r.Local) &&
+                Keycap(2088,32) && Keycap(2347,53) && Keycap(1859,53),
             Reason = song.Issue ?? (trusted ? "" : side == 0 ? "본인 기록 선택 필요" : named == 0 ? "게임 닉네임과 본인 기록 확인" : "오픈 매치 기록 확인")
         };
         return new(layout, play, boxes, $"{play.Name} · {play.ChartLabel} · {Format.Rate(play.Rate)}");

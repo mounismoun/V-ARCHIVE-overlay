@@ -53,7 +53,7 @@ internal sealed partial class Analyzer : IDisposable
             var j = JudgeOf(j1, j2);
             using var leadBox = Field("SCORE LEAD", 70, 188, 88, 31);
             var (lead, leader) = ScoreLead(leadBox);
-            bool clearGap = j == null && n.HasValue && !BadgeText(j1) && !BadgeText(j2) &&
+            bool clearGap = j == null && !BadgeText(j1) && !BadgeText(j2) &&
                 ClearBadgeGap(bgr, layout, judge);
             var song = Identify(FindSong(title, composer, catalog), cover, catalog);
             var (button, buttonOk) = Button(keys);
@@ -90,6 +90,7 @@ internal sealed partial class Analyzer : IDisposable
                 Lead = lead, Leader = leader, Player = prefs.GameNick,
                 AmbiguousSide = ambiguous, IdentitySeen = side > 0 && !ambiguous && left.Nick.Length > 0 && right.Nick.Length > 0,
                 CleanGap = clearGap && left.Rate != null && right.Rate != null && left.Nick.Length > 0 && right.Nick.Length > 0,
+                BadgeTextSeen = BadgeText(j1) || BadgeText(j2),
                 JudgeClash = j == null && JudgeOf(j1, default) != null && JudgeOf(j2, default) != null,
                 ChartSeen = (song.Certain || song.Jacket?.Agrees == true) && song.Song?.ChartAt(button, pattern) != null && song.Jacket?.Conflict != true,
                 Left = left,

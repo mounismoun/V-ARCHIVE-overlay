@@ -13,7 +13,9 @@ internal sealed class Tracker
     readonly JacketRetry retry = new();
     readonly Dictionary<int, RoundState> rounds = [];
     string match = Guid.NewGuid().ToString("N"), mode = "";
-    int number;
+    // Negative keys are private slots, never game round numbers. Play.Round stays null
+    // until the header reappears or a unique score row is confirmed twice.
+    int number, nextSlot;
     (Play Sample, long At)? advance;
     bool spectator, rematchNotice, interrupted;
     string lastHint = "";
@@ -49,14 +51,27 @@ internal sealed class Tracker
     }
     // Trusted includes independent title OCR, chart level, button and difficulty checks.
     internal static bool VerifiedFrame(Play p) =>
-        !p.Battle && p.Source == "live" && p.Trusted && p.Ended && !p.AwaitingReveal && !p.Reviewed &&
+        !p.Battle && VerifiedResult(p);
+    static bool VerifiedResult(Play p) =>
+        p.Source == "live" && p.Trusted && p.Ended && !p.AwaitingReveal && !p.Reviewed &&
         p.Judge == "NM" && p.Jacket is { Agrees: true, Conflict: false } cover && cover.Title == p.Title &&
         p.Button.HasValue && p.Pattern != null && p.Raw is > 0 and <= 1000000 && p.Raw / 100 == p.Rate &&
         (p.Breaks == 0 && p.Mc == true || p.Breaks > 0 && p.Mc == false && p.Rate < 10000);
-    public int VerifiedLane(int? round) => round == number && !rematchNotice ? Active?.VerifiedLane ?? 0 : 0;
+    internal static bool VerifiedOpen(Play p) =>
+        p.OpenMatch && p.MatchMode != "team" && p.Round == null && p.OpenControls &&
+        p.IdentitySeen && !string.IsNullOrWhiteSpace(p.Player) && p.Side is 1 or 2 &&
+        (p.Side == 1 ? p.Left : p.Right) is { } own && own.Button == p.Button && own.Pattern == p.Pattern &&
+        own.Rate == p.Rate && own.Raw == p.Raw && own.Breaks == p.Breaks && own.Mc == p.Mc &&
+        VerifiedResult(p);
+    public int VerifiedLane(int? round) => !rematchNotice &&
+        (round == number || round == null && Active is { Paired:false }) ? Active?.VerifiedLane ?? 0 : 0;
+    public void ConfirmRetry(Play p)
+    {
+        if (p.Round is int n && rounds.TryGetValue(n,out var state)) state.Confirm(p);
+    }
     public void ResetLane() => Active?.ResetLane();
     public bool CouldRematch => Active?.Tied == true;
-    public bool WantRow(int round) => rounds.TryGetValue(round, out var r) && !r.Final;
+    public bool WantRow(int round) => rounds.Keys.Any(n => n < 0) || rounds.TryGetValue(round, out var r) && !r.Final;
     public bool NeedSummary => InMatch && rounds.Values.Any(r => !r.Final);
 
     public void ResetVotes()
@@ -84,7 +99,7 @@ internal sealed class Tracker
     void ClearMatch()
     {
         match = Guid.NewGuid().ToString("N");
-        number = 0; rounds.Clear(); advance = null;
+        nextSlot = number = 0; rounds.Clear(); advance = null;
         spectator = rematchNotice = interrupted = false;
         mode = "";
     }
@@ -164,10 +179,35 @@ internal sealed class Tracker
         lastLayout = layout;
         if (layout.Kind == Screen.Round)
         {
-            if (spectator || sample.Round is not (>= 1 and <= 9)) return events;
-            var n = sample.Round.Value;
+            if (spectator || sample.Round is < 1 or > 9) return events;
             var old = Active;
             if (old != null && old.Last?.Profile != sample.Profile) { ClearMatch(); old = null; }
+            if (sample.Round == null)
+            {
+                if (old != null && old.SameChart(sample) && !rematchNotice &&
+                    (!old.Paired || !interrupted || sample.Left?.Rate != 0 || sample.Right?.Rate != 0))
+                {
+                    if (old.Paired) return events;
+                    sample = sample with { Round=old.Last!.Round };
+                }
+                else
+                {
+                    if (mode is not ("ladder" or "vs") || !sample.ChartSeen || sample.Conflict ||
+                        !sample.IdentitySeen || rematchNotice || nextSlot <= -9) return events;
+                    if (old != null)
+                    {
+                        if (!AdvanceConfirmed(sample,ms,out var start)) return events;
+                        if (old.Pending("다음 곡 시작 · 이전 결과표 대기") is { } pending) events.Add(pending);
+                        foreach (var previous in rounds.Values) previous.NextTable();
+                        rounds[--nextSlot] = new RoundState(match,1,mode);
+                        rounds[nextSlot].Observe(start.Sample,start.At);
+                    }
+                    else --nextSlot;
+                    number = nextSlot;
+                    old = null;
+                }
+            }
+            var n = sample.Round ?? number;
             bool sameRoundReset = rematchNotice && n == number && old?.Tied == true &&
                 sample.Title != null && sample.Title == old.Last?.Title && sample.Button == old.Last?.Button &&
                 sample.Pattern == old.Last?.Pattern && sample.Left is { Breaks: 0, Rate: 0 } && sample.Right is { Breaks: 0, Rate: 0 };
@@ -175,26 +215,30 @@ internal sealed class Tracker
                 sample.Left is { Rate: 0, Breaks: 0 } && sample.Right is { Rate: 0, Breaks: 0 };
             if (old != null && (n != number || sameRoundReset || freshOpening))
             {
-                if (n < number && !interrupted) return events;
-                if (advance is not { } candidate || sample.Round != candidate.Sample.Round ||
-                    sample.Title != candidate.Sample.Title || ms - candidate.At > 2200)
+                if (n < number && !interrupted || number < 0 && rounds.ContainsKey(n)) return events;
+                if (!AdvanceConfirmed(sample,ms,out var candidate)) return events;
+                if (number < 0 && old.SameChart(sample) && old.SameChart(candidate.Sample))
                 {
-                    advance = (sample, ms);
-                    return events;
-                }
-                if (candidate.At >= ms) return events;
-                int attempt = 1;
-                if (sameRoundReset)
-                {
-                    if (old.Tie() is { } tie) events.Add(tie);
-                    attempt = old.Attempt + 1;
+                    rounds.Remove(number);
+                    old.Bind(n);
+                    rounds[n] = old;
                 }
                 else
                 {
-                    if (old.Pending("다음 라운드 시작 · 이전 결과표 대기") is { } pending) events.Add(pending);
-                    if (n <= number) ClearMatch();
+                    int attempt = 1;
+                    if (sameRoundReset)
+                    {
+                        if (old.Tie() is { } tie) events.Add(tie);
+                        attempt = old.Attempt + 1;
+                    }
+                    else
+                    {
+                        if (old.Pending("다음 라운드 시작 · 이전 결과표 대기") is { } pending) events.Add(pending);
+                        if (n <= number) ClearMatch();
+                    }
+                    foreach (var previous in rounds.Values) previous.NextTable();
+                    rounds[n] = new RoundState(match, attempt, mode);
                 }
-                rounds[n] = new RoundState(match, attempt, mode);
                 rounds[n].Observe(candidate.Sample, candidate.At);
                 rematchNotice = false;
             }
@@ -256,12 +300,25 @@ internal sealed class Tracker
         // A missing badge may arrive well after the digits stop changing. Keep reading
         // until we have a complete result or leave the screen, even after 1.1 s.
         else if (freestyle && VerifiedFrame(sample) ||
+            !manual && layout.Kind is Screen.OpenDuel or Screen.OpenGroup && VerifiedOpen(sample) ||
             votes >= ReviewIssues.Required && ms - first >= 260 && (sample.Trusted || !freestyle && ms - first >= 1100))
         {
             committed = true;
             events.Add(sample);
         }
         return events;
+    }
+
+    bool AdvanceConfirmed(Play sample,long ms,out (Play Sample,long At) previous)
+    {
+        previous = advance.GetValueOrDefault();
+        if (advance == null || sample.Round != previous.Sample.Round || sample.Title != previous.Sample.Title ||
+            sample.Button != previous.Sample.Button || sample.Pattern != previous.Sample.Pattern || ms-previous.At > 2200)
+        {
+            advance = (sample,ms);
+            return false;
+        }
+        return previous.At < ms;
     }
 
     static int Quality(Play p) =>
@@ -295,6 +352,25 @@ internal sealed class Tracker
         interrupted = true;
         MissingRoundData = !spectator && rows.Count > 0 && !InMatch;
         if (spectator) return events;
+        // Compare against the complete table, including already claimed rounds. Neither
+        // one row matching two attempts nor two rows matching one attempt is sufficient.
+        var waiting = rounds.Where(x => x.Key < 0).ToArray();
+        foreach (var (slot,state) in waiting)
+        {
+            var matches = rows.Where(state.MatchesUnnumbered).ToArray();
+            if (matches.Length != 1 || matches[0].Round is not int n || rounds.ContainsKey(n) ||
+                waiting.Count(x => x.Value.MatchesUnnumbered(matches[0])) != 1)
+            {
+                if (rows.Count > 0 && state.UnmatchedTable(matches.Length > 0,rows[0].Summary) is { } review)
+                    events.Add(review);
+                continue;
+            }
+            if (state.Pair(matches[0],ms,slot != number) is not { } resolved) continue;
+            rounds.Remove(slot);
+            rounds[n] = state;
+            if (slot == number) number = n;
+            events.Add(resolved);
+        }
         foreach (var row in rows.OrderBy(r => r.Round))
         {
             if (row.Round is not int n || !rounds.TryGetValue(n, out var state)) continue;

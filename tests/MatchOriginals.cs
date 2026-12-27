@@ -7,6 +7,82 @@ namespace VTrack.Tests;
 
 internal static partial class Program
 {
+    static int OnlineRecovery(Analyzer engine, Catalog db, string[] args)
+    {
+        var cache = new JacketCache(args[1]);
+        db = new Catalog(db.Songs,cache);
+        cache.Load(db,null,null,default).GetAwaiter().GetResult();
+        var cfg = new Preferences { UserNo=7, GameNick=args[2] };
+        using var panel = Cv2.ImRead(args[3]);
+        using var table = Cv2.ImRead(args[4]);
+        using var group = Cv2.ImRead(args[5]);
+        var folder=Scratch();
+        try
+        {
+            using var store=new Store(folder);
+            store.Settings=cfg;
+            foreach (int h in new[]{1440,1080,720})
+            {
+                Mat Resize(Mat img) => img.Resize(new Size(h*16/9,h),0,0,InterpolationFlags.Area);
+                using var frame=Resize(panel);
+                using var final=Resize(table);
+                using var open=Resize(group);
+                var first=engine.Read(frame,db,cfg,verifiedLane:_=>2);
+                var summary=engine.Read(final,db,cfg);
+                var tracker=new Tracker();
+                tracker.Context("ladder",0); tracker.Context("ladder",500);
+                // Replay earlier NM votes, then the actual black finish frame and a partial summary.
+                var p=first.Result! with { Picture=new(File.ReadAllBytes(args[3]),1000,"panel") };
+                Check(!p.CleanGap && p is { Round:1, Mc:true, Breaks:0, Title:782 },"black finish is not NM proof");
+                for(int i=0;i<5;i++) tracker.Observe(first.Layout,p with { CleanGap=true,Mc=null,Ended=false },800+i*260);
+                tracker.Observe(first.Layout,p,2200);
+                var partial=summary.Result! with { Pattern=null, Summary=new(File.ReadAllBytes(args[4]),3000,"summary") };
+                tracker.ObserveSummary(summary.Layout,[partial],3000);
+                var old=tracker.ObserveSummary(summary.Layout,[partial],3300).Single();
+                Check(old is { Judge:"NM",Trusted:false,Reason:RoundState.ChartIssue,Mc:true,Raw:1000000 },"isolated chart failure");
+                if (h==1440)
+                {
+                    var recovered=Recheck.RetryChart(old,db,cfg,engine);
+                    Check(recovered.CanAuto(cfg) && recovered.ChartSeen && recovered.Id==old.Id,"recheck preserves established normal");
+                    tracker.ConfirmRetry(recovered);
+                    Check(!tracker.NeedSummary && tracker.ObserveSummary(summary.Layout,[partial],3600).Count==0,"no duplicate");
+                    Check(!Recheck.RetryChart(old with {Judge=null},db,cfg,engine).Trusted &&
+                        !Recheck.RetryChart(old with {Judge="HD"},db,cfg,engine).Trusted &&
+                        !Recheck.RetryChart(old with {Raw=999999},db,cfg,engine).Trusted,"no judge or score substitution");
+                    Check(store.Save(old,db,true,false)!=null && store.Attach(old)==null &&
+                        Recheck.Apply(store,db,cfg,old,engine,true,default)?.Status==States.Pending,"old chart review");
+                }
+
+                Cv2.Rectangle(frame,first.Layout.Field(0,0,228,35),Scalar.Black,-1);
+                var missing=engine.Read(frame,db,cfg,verifiedLane:_=>2).Result;
+                Check(missing is { Round:null, Title:782, Button:4, Pattern:"MX", IdentitySeen:true, Mc:true } &&
+                    RoundState.Aligned(missing,summary.Result!),$"missing header {h}");
+
+                var scan=engine.Read(open,db,cfg);
+                var one=new Tracker();
+                var saved=one.Observe(scan.Layout,scan.Result,1000).Single();
+                Check(saved is { OpenMatch:true,MainPanel:true,Title:699,Button:4,Pattern:"SC",Raw:999014,Rate:9990,Mc:true }
+                    && saved.CanAuto(cfg) && one.Flush()==null,"complete open result once");
+                Check(!Tracker.VerifiedOpen(saved with { IdentitySeen=false }) &&
+                    !Tracker.VerifiedOpen(saved with { Raw=999015 }) && !Tracker.VerifiedOpen(saved with { Jacket=null }),
+                    "unverified open result cannot fast-track");
+                Cv2.Rectangle(open,scan.Layout.Field(2347,1376,53,33),Scalar.Black,-1);
+                Check(!Tracker.VerifiedOpen(engine.Read(open,db,cfg).Result!),"no Enter keycap");
+                if (h==1440)
+                {
+                    var missed=saved with {Trusted=false,Picture=new(File.ReadAllBytes(args[5]),5000,"result")};
+                    Check(store.Save(missed,db,true,false)!=null && store.Attach(missed)==null &&
+                        Recheck.Read(store,db,cfg,missed,engine)?.Trusted!=true &&
+                        Recheck.Apply(store,db,cfg,missed,engine,true,default)?.Status==States.Pending,"open single-frame retry");
+                }
+                Console.WriteLine($"PASS {h}p ladder black finish, absent header and open single frame");
+            }
+            Check(store.Counts(7)==(2,0,2),"only two original reviews promoted");
+            return 0;
+        }
+        finally { Clean(folder); }
+    }
+
     static int LadderOriginals(Analyzer engine, Catalog db, string[] args)
     {
         var cache = new JacketCache(args[1]);

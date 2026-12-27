@@ -267,7 +267,7 @@ internal sealed partial class Store : IDisposable
         lock (gate)
         {
             using var tx = db.BeginTransaction();
-            bool visible = visibleResult && !replaceReview && p.Source == "live" && p.Round == null;
+            bool visible = visibleResult && !replaceReview && p.Source == "live" && p.Round == null && p.MatchId == null;
             string visibleKey = $"visible/{p.Profile}";
             string identity = $"{p.OpenMatch}/{p.Title}/{p.Button}/{p.Pattern}/{p.Rate}/{p.Raw}/{p.Left?.Raw}/{p.Right?.Raw}";
             if (p.MatchMode == "team") identity = "team/" + identity;
@@ -287,6 +287,12 @@ internal sealed partial class Store : IDisposable
                 existing = old;
                 replaceReview = true;
             }
+            // An unnumbered attempt may already have a provisional review and panel.
+            // Promote that same ID only after resolving its row in this match.
+            if (round != null && existing is { Status:States.Review, Play.Round:null, Play.Reviewed:false } &&
+                existing.Play.MatchId == p.MatchId && existing.Play.Attempt == p.Attempt && existing.Play.Title == p.Title &&
+                existing.Play.Button == p.Button && existing.Play.Pattern == p.Pattern && p.Ended && p.ResultsMatched)
+                replaceReview = true;
             if (replaceReview)
             {
                 if (auto && Settings.Profile != p.Profile) return null;
@@ -321,7 +327,8 @@ internal sealed partial class Store : IDisposable
                INSERT OR IGNORE INTO plays(id,profile,ts,session,title,button,pattern,judge,rate,mc,data,state,note,sourceId,roundId)
                VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
                ON CONFLICT(id) DO UPDATE SET title=excluded.title,button=excluded.button,pattern=excluded.pattern,
-               judge=excluded.judge,rate=excluded.rate,mc=excluded.mc,data=excluded.data,state=excluded.state,note=excluded.note
+               judge=excluded.judge,rate=excluded.rate,mc=excluded.mc,data=excluded.data,state=excluded.state,note=excluded.note,
+               roundId=COALESCE(plays.roundId,excluded.roundId)
                WHERE plays.profile=excluded.profile AND plays.state=$15 AND $16=1
                """, p.Id,p.Profile,p.At,p.Session,p.Title,p.Button,p.Pattern,p.Judge,p.Rate,p.Mc,Format.Encode(p),state,note,p.SourceId,round,States.Review,replaceReview);
             if (insert.ExecuteNonQuery() == 0) return null;

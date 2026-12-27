@@ -183,10 +183,7 @@ internal static partial class LayoutFinder
             if (x + w > img.Width + 0.025 * w || y + h > img.Height + .025 * h) continue;
             var frame = new Rect(x, y, Math.Min(w, img.Width - x), Math.Min(h, img.Height - y));
             var lay = new Layout(Screen.Round, frame, gear);
-            if (White(img, lay.Field(63, 6, 103, 24)) < .035 || !HasEdges(img, lay.Field(21, 331, 185, 32)) ||
-                White(img, lay.Field(83, 161, 61, 32)) < .24) continue;
-            // Yellow RATE chip and red BREAK chip. These stay in the middle even when the lead changes.
-            if (!HasChip(img, lay.Field(89, 341, 50, 20), false) || !HasChip(img, lay.Field(88, 374, 52, 23), true)) continue;
+            if (!PanelFields(img,lay)) continue;
             if (panel is { } seen)
             {
                 if (Math.Abs(seen.Frame.X - x) > w * .08 || Math.Abs(seen.Frame.Y - y) > h * .06)
@@ -195,8 +192,55 @@ internal static partial class LayoutFinder
             }
             panel = lay with { Gear = g };
         }
+        // The entire ROUND bar can disappear. Locate the SCORE LEAD disc and
+        // verify the two chips, both name/score rows and the chart above it.
+        if (panel == null)
+            foreach (var candidate in DiscPanels(img,small,scale,g))
+            {
+                if (panel != null) return new Layout(Screen.Other,new Rect(0,0,img.Width,img.Height),g);
+                panel = candidate;
+            }
         if (panel != null) return panel.Value;
         return new Layout(Screen.Other, new Rect(0, 0, img.Width, img.Height), g) { ObservedGear = observedGear };
+    }
+    static bool PanelFields(Mat img, Layout lay) =>
+        HasEdges(img,lay.Field(21,331,185,32)) && White(img,lay.Field(83,161,61,32)) >= .24 &&
+        HasChip(img,lay.Field(89,341,50,20),false) && HasChip(img,lay.Field(88,374,52,23),true);
+
+    static IEnumerable<Layout> DiscPanels(Mat img, Mat small, double scale, int gear)
+    {
+        using var mask = new Mat();
+        Cv2.InRange(small,Scalar.All(180),Scalar.All(255),mask);
+        Cv2.FindContours(mask,out Point[][] contours,out _,RetrievalModes.List,ContourApproximationModes.ApproxSimple);
+        foreach (var contour in contours)
+        {
+            var r = Cv2.BoundingRect(contour);
+            if (r.Width < small.Height*.08 || r.Width > small.Height*.26 ||
+                Math.Abs(r.Width-r.Height) > r.Width*.06 || Cv2.ContourArea(contour)/(r.Width*r.Height) is < .69 or > .84)
+                continue;
+            // Refine at native resolution. A pixel at 540p can shift the OCR boxes several pixels.
+            var area = new Rect((int)((r.X-2)/scale),(int)((r.Y-2)/scale),
+                (int)((r.Width+4)/scale),(int)((r.Height+4)/scale));
+            if (!Inside(img,area)) continue;
+            using var crop = new Mat(img,area);
+            using var white = new Mat();
+            Cv2.InRange(crop,Scalar.All(180),Scalar.All(255),white);
+            var disc = Cv2.BoundingRect(white);
+            double cx = area.X+disc.X+disc.Width*.5, cy = area.Y+disc.Y+disc.Height*.5;
+            foreach (var (diameter,centerY) in new[] { (96,200), (102,201) })
+            {
+                double s = (disc.Width+disc.Height)*.5/diameter;
+                var rect = new Rect((int)Math.Round(cx-114*s),(int)Math.Round(cy-centerY*s),
+                    (int)Math.Round(228*s),(int)Math.Round(407*s));
+                if (!Inside(img,rect)) continue;
+                var candidate = new Layout(Screen.Round,rect,gear);
+                if (!PanelFields(img,candidate) || !HasChip(img,candidate.Field(92,347,44,9),false) ||
+                    !HasChip(img,candidate.Field(92,381,44,10),true) || !HasEdges(img,candidate.Field(9,307,208,22)) ||
+                    !HasEdges(img,candidate.Field(52,36,167,17)) || !HasEdges(img,candidate.Field(6,86,23,16))) continue;
+                yield return candidate;
+                break;
+            }
+        }
     }
     // The final scoreboard stacks wide ROUND banners over white song strips in the middle.
     internal static IEnumerable<Rect> SummaryBars(Mat img)
