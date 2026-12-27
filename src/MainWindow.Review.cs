@@ -22,9 +22,22 @@ public partial class MainWindow
     List<CaptureItem> reviewImages = [];
     int proofIndex;
     bool filling;
+    readonly object recheckGate = new();
+    CancellationTokenSource? batchRetry;
+    volatile bool manualRetry;
+    static bool RetryCandidate(Row r) => r.Play.Source == "live" && !r.Play.Reviewed;
+    void UpdateReviewButtons()
+    {
+        ReviewEdits.IsEnabled = !manualRetry;
+        RetryAll.Content = batchRetry == null ? "일괄 원본 재판독" : "중지";
+        RetryAll.IsEnabled = batchRetry != null ? !batchRetry.IsCancellationRequested :
+            !manualRetry && inbox.Any(RetryCandidate);
+        ReviewTotal.Visibility = ShowWhen(batchRetry == null);
+    }
     void FillReviews()
     {
         if (!ready) return;
+        UpdateReviewButtons();
         ReviewPanel.Visibility = ShowWhen(inbox.Count > 0);
         NoReviews.Visibility = ShowWhen(inbox.Count == 0);
         if (Inbox.ItemsSource is List<Row> previous && previous.Select(x => x.Item).SequenceEqual(inbox.Select(x => x.Item))) return;
@@ -57,7 +70,7 @@ public partial class MainWindow
         NoProof.Visibility = ShowWhen(ReviewPicture.Source == null);
         NextProof.Visibility = ShowWhen(reviewImages.Count > 1);
         ReviewOriginal.IsEnabled = image != null && image.Length > 0;
-        RetryScan.IsEnabled = r.Play.Source == "live" && reviewImages.Count > 0;
+        RetryScan.IsEnabled = RetryCandidate(r) && reviewImages.Count > 0;
         ReviewTime.Text = $"{r.Date:MM.dd   HH:mm}    ·    {r.Mode}" + (image == null ? "" : $"    ·    {image.Label}");
     }
     void SwapProof(object sender,RoutedEventArgs e)
@@ -121,30 +134,88 @@ public partial class MainWindow
         if (currentReview == null || !Confirm("이 항목을 검토함에서 제외할까요? 캡처는 보관 용량이 허용하는 동안 남습니다.")) return;
         store.Exclude(currentReview.Play.Id,preferences.Profile); Reload();
     }
-    bool Reprocess(Analyzer ocr,Play p,bool explicitRetry = false)
-    {
-        var cfg = preferences;
-        var db = catalog;
-        var read = Recheck.Read(store,db,cfg,p,ocr,explicitRetry);
-        if (read == null || read.Profile != preferences.Profile || lifetime.IsCancellationRequested) return false;
-        bool allow = read.Complete(db) && read.CanAuto(cfg);
-        return store.Save(read,db,!allow,allow,true) != null;
-    }
     async void Reread(object sender,RoutedEventArgs e)
     {
-        if (currentReview is not { } review) return;
-        RetryScan.IsEnabled = false;
+        if (manualRetry || currentReview is not { } review) return;
+        manualRetry = true;
+        UpdateReviewButtons();
+        var cfg = preferences;
         try
         {
-            var work = Task.Run(() => { using var analyzer = new Analyzer(); return Reprocess(analyzer,review.Play,true); });
+            var work = Task.Run(() =>
+            {
+                using var analyzer = new Analyzer();
+                lock (recheckGate) return Recheck.Apply(store,catalog,cfg,review.Play,analyzer,true,lifetime.Token);
+            });
             tasks.Add(work);
-            bool found = await work;
-            Notify(found && store.Get(review.Play.Id)?.Status != States.Review ? "원본 검증 완료 · V-ARCHIVE 등록을 요청했습니다." :
-                found ? "원본을 다시 읽었습니다." : "저장된 원본에서 추가로 확인할 수 있는 정보가 없습니다.");
+            var saved = await work;
+            if (closing || cfg.Profile != preferences.Profile) return;
+            Notify(saved?.Status == States.Pending ? "원본 검증 완료 · V-ARCHIVE 등록을 요청했습니다." :
+                saved != null ? "원본을 다시 읽었습니다." : "저장된 원본에서 추가로 확인할 수 있는 정보가 없습니다.");
             Reload();
         }
         catch (Exception ex) { Notify(Sync.SafeError(ex)); }
-        finally { RetryScan.IsEnabled = true; }
+        finally { manualRetry = false; UpdateReviewButtons(); }
+    }
+    async void RereadAll(object sender,RoutedEventArgs e)
+    {
+        if (batchRetry != null)
+        {
+            batchRetry.Cancel();
+            UpdateReviewButtons();
+            return;
+        }
+        if (manualRetry) return;
+        var targets = inbox.Where(RetryCandidate).Reverse().Select(r => r.Play.Id).ToArray();
+        if (targets.Length == 0 || !Confirm($"검토함 {targets.Length:N0}건의 원본을 다시 읽을까요?\n\n" +
+            "검증을 통과한 기록은 V-ARCHIVE에 자동으로 전송됩니다. 원본이 없거나 확인이 필요한 기록은 검토함에 남습니다.\n\n" +
+            "중지해도 이미 등록을 요청한 기록은 유지됩니다.")) return;
+        await RunReviewBatch(targets);
+    }
+    internal async Task RunReviewBatch(string[] targets)
+    {
+        if (manualRetry || closing || targets.Length == 0) return;
+        var cfg = preferences;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        batchRetry = stop;
+        manualRetry = true;
+        UpdateReviewButtons();
+        BatchStatus.Visibility = Visibility.Visible;
+        void ShowProgress(Recheck.BatchResult state)
+        {
+            if (batchRetry == stop && cfg.Profile == preferences.Profile)
+                BatchStatus.Text = $"원본 재판독 {state.Processed:N0} / {targets.Length:N0}건    ·    등록 요청 {state.Queued:N0}건";
+        }
+        ShowProgress(default);
+        try
+        {
+            var work = Task.Run(() =>
+            {
+                lock (recheckGate)
+                    return Recheck.Batch(store,catalog,cfg,targets,p => Ui(() => ShowProgress(p)),stop.Token);
+            });
+            tasks.Add(work);
+            var result = await work;
+            if (closing || cfg.Profile != preferences.Profile) return;
+            string summary = result.Processed < targets.Length ? "중지" : "완료";
+            summary += $" {result.Processed:N0}건  ·  등록 요청 {result.Queued:N0}건";
+            if (result.Skipped > 0) summary += $"  ·  건너뜀 {result.Skipped:N0}건";
+            if (result.Errors > 0) summary += $"  ·  오류 {result.Errors:N0}건";
+            BatchStatus.Text = summary;
+            Notify("원본 재판독 " + summary);
+        }
+        catch (Exception ex)
+        {
+            BatchStatus.Text = "일괄 재판독 중단";
+            Notify(Sync.SafeError(ex));
+        }
+        finally
+        {
+            batchRetry = null;
+            manualRetry = false;
+            UpdateReviewButtons();
+            Reload();
+        }
     }
     async Task RecheckInbox(CancellationToken ct)
     {
@@ -153,8 +224,15 @@ public partial class MainWindow
         foreach (var r in store.Recent(preferences.Profile,true).Where(r => r.Play.Title == null || r.Play.Conflict || r.Play.Reason.Contains("곡명")))
         {
             ct.ThrowIfCancellationRequested();
-            if (playing) break;
-            try { changed |= Reprocess(analyzer,r.Play); }
+            if (playing || manualRetry) break;
+            try
+            {
+                lock (recheckGate)
+                {
+                    if (manualRetry) break;
+                    changed |= Recheck.Apply(store,catalog,preferences,r.Play,analyzer,false,ct) != null;
+                }
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OpenCvSharp.OpenCVException) { }
             await Task.Delay(150,ct);
         }

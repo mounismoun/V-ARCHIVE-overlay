@@ -57,6 +57,14 @@ internal static partial class Program
         if (args.FirstOrDefault() == "--window") return WindowProbe.Run(args.ElementAtOrDefault(1));
         using var engine = new Analyzer();
         var db = Catalog.Load();
+        if (args[0] == "--batch-review")
+        {
+            var cache = new Storage.JacketCache(args[1]);
+            db = new Catalog(db.Songs, cache);
+            cache.Load(db, null, null, default).GetAwaiter().GetResult();
+            BatchReviewChecks(engine,db,args[2],args[3]);
+            return 0;
+        }
         if (args[0] == "--quick-result")
         {
             var cache = new Storage.JacketCache(args[1]);

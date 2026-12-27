@@ -7,6 +7,45 @@ namespace VTrack.Recognition;
 // qualify on explicit retry, never as a substitute for online identity or round evidence.
 internal static class Recheck
 {
+    internal readonly record struct BatchResult(int Processed, int Queued, int Skipped, int Errors);
+
+    internal static LedgerRow? Apply(Store store,Catalog catalog,Preferences cfg,Play play,Analyzer analyzer,
+        bool explicitRetry,CancellationToken ct)
+    {
+        var read = Read(store,catalog,cfg,play,analyzer,explicitRetry);
+        if (read == null || ct.IsCancellationRequested || store.Settings.Profile != cfg.Profile) return null;
+        bool allow = read.Complete(catalog) && read.CanAuto(cfg);
+        return store.Save(read,catalog,!allow,allow,replaceReview:true);
+    }
+
+    // Only the IDs confirmed at the start are eligible. A new live play never joins a running batch.
+    internal static BatchResult Batch(Store store,Catalog catalog,Preferences cfg,IReadOnlyList<string> ids,
+        Action<BatchResult> progress,CancellationToken ct)
+    {
+        using var analyzer = new Analyzer();
+        int processed = 0, queued = 0, skipped = 0, errors = 0;
+        foreach (var id in ids)
+        {
+            if (ct.IsCancellationRequested || store.Settings.Profile != cfg.Profile) break;
+            try
+            {
+                var row = store.Get(id);
+                var saved = row is { Status:States.Review } ?
+                    Apply(store,catalog,cfg,row.Play,analyzer,true,ct) : null;
+                if (saved == null && ct.IsCancellationRequested) break;
+                if (saved == null) skipped++;
+                else if (saved.Status == States.Pending) queued++;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                OpenCVException or Microsoft.ML.OnnxRuntime.OnnxRuntimeException or ArgumentException or OverflowException)
+            {
+                errors++;
+            }
+            progress(new(++processed,queued,skipped,errors));
+        }
+        return new(processed,queued,skipped,errors);
+    }
+
     internal static Play? Read(Store store,Catalog catalog,Preferences cfg,Play p,Analyzer analyzer,bool explicitRetry = false)
     {
         if (p.Profile != cfg.Profile || p.Source != "live" || p.Reviewed ||

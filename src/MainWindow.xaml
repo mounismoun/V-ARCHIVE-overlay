@@ -56,7 +56,11 @@
         <RadioButton Tag="4" Content="하루" Checked="PeriodChanged"/>
        </StackPanel>
       </Border>
-      <TextBlock Name="ReviewTotal" DockPanel.Dock="Right" Style="{StaticResource Hint}"/>
+      <StackPanel Name="ReviewActions" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed">
+       <TextBlock Name="ReviewTotal" Style="{StaticResource Hint}" Margin="0,0,15,0"/>
+       <TextBlock Name="BatchStatus" Style="{StaticResource Hint}" Margin="0,0,15,0" Visibility="Collapsed"/>
+       <Button Name="RetryAll" Content="일괄 원본 재판독" Click="RereadAll" VerticalAlignment="Center"/>
+      </StackPanel>
       <StackPanel Name="GalleryActions" DockPanel.Dock="Right" Visibility="Collapsed" Orientation="Horizontal">
        <TextBlock Name="Usage" Style="{StaticResource Hint}" Margin="0,0,15,0"/>
        <Button Content="폴더 열기" Click="OpenFolder" VerticalAlignment="Center"/>
@@ -183,11 +187,13 @@
            <ComboBox Name="ChartChoice" Margin="0,7,0,0" SelectionChanged="CheckCorrection" AutomationProperties.Name="실제 채보 선택"/>
            <Border Style="{StaticResource Rule}"><TextBlock Name="ReadOnlyScore" TextWrapping="Wrap" LineHeight="24"/></Border>
            <TextBlock Name="ReviewAdvice" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,11,0,10"/>
-           <Button Name="ConfirmLocal" Content="로컬에 저장" Style="{StaticResource Primary}" Click="SaveCorrection"/>
-           <UniformGrid Columns="2" Margin="0,5,0,0">
-            <Button Name="RetryScan" Style="{StaticResource Quiet}" Content="원본 재판독" Click="Reread"/>
-            <Button Style="{StaticResource Quiet}" Content="기록에서 제외" Click="Reject"/>
-           </UniformGrid>
+           <StackPanel Name="ReviewEdits">
+            <Button Name="ConfirmLocal" Content="로컬에 저장" Style="{StaticResource Primary}" Click="SaveCorrection"/>
+            <UniformGrid Columns="2" Margin="0,5,0,0">
+             <Button Name="RetryScan" Style="{StaticResource Quiet}" Content="원본 재판독" Click="Reread"/>
+             <Button Style="{StaticResource Quiet}" Content="기록에서 제외" Click="Reject"/>
+            </UniformGrid>
+           </StackPanel>
           </StackPanel>
          </ScrollViewer>
         </Border>

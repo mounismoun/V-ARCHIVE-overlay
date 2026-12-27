@@ -288,6 +288,7 @@ internal sealed partial class Store : IDisposable
             }
             if (replaceReview)
             {
+                if (auto && Settings.Profile != p.Profile) return null;
                 if (existing?.Status != States.Review || existing.Play.Profile != p.Profile) return null;
                 if (p.Reviewed)
                 {

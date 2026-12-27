@@ -74,6 +74,7 @@ public partial class MainWindow
     }
     void StartSetup(bool change,bool replace)
     {
+        batchRetry?.Cancel();
         editAccount = change;
         authOnly = replace;
         ArchiveName.Text = change && !replace ? "" : preferences.Nick;
@@ -140,6 +141,7 @@ public partial class MainWindow
         {
             var next = await sync.Connect(nickname,account,lifetime.Token);
             preferences = next;
+            BatchStatus.Visibility = Visibility.Collapsed;
             selectedAccount = null;
             group = trendKey = trendPlay = null;
             currentReview = null; reviewImages.Clear(); viewItems.Clear();

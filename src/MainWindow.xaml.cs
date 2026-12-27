@@ -160,7 +160,7 @@ public partial class MainWindow : Window
         Heading.Text = new[] { "플레이 기록","성장 추이","검토함","캡처본","설정" }[page];
         Periods.Visibility = ShowWhen(page <= 1);
         GalleryActions.Visibility = ShowWhen(page == 3);
-        ReviewTotal.Visibility = ShowWhen(page == 2);
+        ReviewActions.Visibility = ShowWhen(page == 2);
         if (page <= 1)
         {
             switching = true;

@@ -135,6 +135,7 @@ internal static partial class Program
             Check(w.Chart.Count == 0,"empty chart");
             w.TrendFilter.Reset();
             w.ReviewTab.IsChecked = true; w.Choices.SelectedIndex = 0;
+            Check(w.ReviewActions.IsVisible && w.RetryAll.IsEnabled,"batch action in review");
             Render(root,folder,"review"+tag);
             w.GalleryTab.IsChecked = true;
             if (bytes != null)
@@ -175,6 +176,7 @@ internal static partial class Program
         Check(w.ConfirmLocal.IsEnabled,"review selection");
         Click(w.ConfirmLocal);
         Check(s.Counts(7) == (13,0,0) && fake.Posts == 0,"review correction remains local");
+        Check(!w.RetryAll.IsEnabled,"empty review disables batch");
         var incomplete = Example(553,6,"SC",9998,0,0) with
         {
             Trusted=false, Mc=null, StableReadings=1, Reason="원본 재판독 · 곡과 채보를 확인해 주세요."
@@ -183,6 +185,17 @@ internal static partial class Program
         w.Reload();
         Check(w.ReviewReason.Text.Contains("MAX COMBO") && w.ReviewReason.Text.Contains("1/3")
             && !w.ConfirmLocal.IsEnabled, "legacy incomplete capture explains missing MC and readings");
+        var retry = w.Dispatcher.InvokeAsync(async () =>
+        {
+            var work = w.RunReviewBatch([incomplete.Id]);
+            Check(!w.ReviewEdits.IsEnabled && Equals(w.RetryAll.Content,"중지"),"review edits locked while running");
+            await work;
+        }).Task.Unwrap();
+        while (!retry.IsCompleted) w.Dispatcher.Invoke(() => { },DispatcherPriority.ApplicationIdle);
+        retry.GetAwaiter().GetResult();
+        Check(w.ReviewEdits.IsEnabled && w.BatchStatus.Text.Contains("건너뜀 1건") &&
+            s.Counts(7)==(13,1,0) && fake.Posts==0,"missing original stays in review");
+        Render(root,folder,"batch-complete");
         var overlay = new Overlay { Jackets = s.Jackets };
         var loading = db.Get(673)!;
         w.ShowTrack(loading);
