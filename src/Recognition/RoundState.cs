@@ -4,6 +4,7 @@ namespace VTrack.Recognition;
 // Only identity, chart and judgement can be voted across frames of the same attempt.
 internal sealed class RoundState(string match, int attempt, string mode)
 {
+    internal const string ComboIssue = "본인 BREAK·콤보 미확인";
     readonly List<(long Time, Play Panel)> recent = [];
     readonly JacketRetry live = new(), result = new();
     readonly string id = Guid.NewGuid().ToString("N");
@@ -189,7 +190,7 @@ internal sealed class RoundState(string match, int attempt, string mode)
         if (judgeConflict || p.Judge == null) issues.Add("판정 미확인");
         if (!aligned) issues.Add("양쪽 RATE·점수 차이 불일치");
         if (p.Breaks == null || p.Mc == null || p.Breaks > 0 && OwnFinish(p.Rate) || p.Rate == 10000 && p.Mc != true)
-            issues.Add("본인 BREAK·콤보 미확인");
+            issues.Add(ComboIssue);
         Final = issues.Count == 0;
         if (Final)
         {

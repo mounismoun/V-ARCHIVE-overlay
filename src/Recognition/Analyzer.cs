@@ -68,9 +68,11 @@ internal sealed partial class Analyzer : IDisposable
                 ? RateLane(bgr, layout, own.Rate, (side == 1 ? right : left).Rate) : 0;
             // A visually prominent lane may belong to the opponent. Use the explicitly
             // configured lane, or two prior RATE matches to the uniquely named side.
-            bool end = gear > 0 && own?.Breaks == 0 && RoundEnd.HasFinishMark(bgr, layout with { Gear = gear }, boxes);
+            var lane = layout with { Gear = gear };
+            bool end = gear > 0 && own?.Breaks == 0 && (RoundEnd.HasFinishMark(bgr,lane,boxes) ||
+                WhiteFinish(bgr,lane,boxes));
             var reason = string.Join(" · ", new[]{
-                !end?"라운드 종료":null,side==0?"본인 열":null,own?.Breaks is not >0?"MC":null,
+                !end?"라운드 종료":null,side==0?"본인 열":null,!end && own?.Breaks is not >0?"MC":null,
                 j==null||clearGap?"판정":null,!song.Certain||!buttonOk||!patternOk?"채보":null
             }.Where(t => t != null));
             if (reason.Length == 0) reason = "대전 최종 기록";

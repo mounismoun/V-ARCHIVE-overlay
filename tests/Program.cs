@@ -61,6 +61,7 @@ internal static partial class Program
         if (args.FirstOrDefault() == "--client-window") return WindowProbe.Run(args.ElementAtOrDefault(1),true);
         using var engine = new Analyzer();
         var db = Catalog.Load();
+        if (args[0] == "--match-originals") return MatchOriginals(engine,db,args);
         if (args[0] == "--batch-review")
         {
             var cache = new Storage.JacketCache(args[1]);

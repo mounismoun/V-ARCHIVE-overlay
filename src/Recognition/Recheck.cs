@@ -55,7 +55,8 @@ internal static class Recheck
         if (original == null || store.Original(original) is not { } bytes) return null;
         using var image = Cv2.ImDecode(bytes,ImreadModes.Color);
         if (image.Empty()) return null;
-        var read = analyzer.Read(image,catalog,cfg).Result;
+        var scan = analyzer.Read(image,catalog,cfg);
+        var read = scan.Result;
         // Older builds could lose both fields together on the Enter fade. Fill only
         // missing values on explicit retry of a fully verified, otherwise identical play.
         if (explicitRetry && !p.Battle && !p.Conflict && p.Ended && !p.AwaitingReveal &&
@@ -70,6 +71,28 @@ internal static class Recheck
         if (p.Round != null && (p.Left?.Rate != read.Left?.Rate || p.Right?.Rate != read.Right?.Rate ||
             p.Left?.Breaks != read.Left?.Breaks || p.Right?.Breaks != read.Right?.Breaks ||
             p.Lead != read.Lead || p.Leader != read.Leader || read.Judge != null && p.Judge != read.Judge)) return null;
+        if (explicitRetry && p.Round != null && !p.OpenMatch && p.Reason == RoundState.ComboIssue &&
+            p is { Ended:true, ResultsMatched:true, IdentitySeen:true, ChartSeen:true, Conflict:false,
+                Breaks:0, Mc:null, Gear:1 or 2 or 3, Judge:"HD" or "MX" } &&
+            read.Title == p.Title && read.Judge == p.Judge && read.IdentitySeen && read.ChartSeen &&
+            read.Jacket?.Agrees == true && scan.Layout.Kind == Screen.Round &&
+            captures.FirstOrDefault(c => c.Kind == "summary") is { } summary &&
+            store.Original(summary) is { } summaryBytes)
+        {
+            // Re-establish the player's lane from its own RATE, independent of today's gear setting.
+            var other = p.Side == 1 ? read.Right : read.Left;
+            if (analyzer.RateLane(image,scan.Layout,read.Rate,other?.Rate) != p.Gear ||
+                !analyzer.WhiteFinish(image,scan.Layout with { Gear = p.Gear },[])) return null;
+            using var final = Cv2.ImDecode(summaryBytes,ImreadModes.Color);
+            if (final.Empty()) return null;
+            var row = analyzer.Read(final,catalog,cfg,wanted:n => n == p.Round).Rounds?.SingleOrDefault();
+            if (row is not { ChartSeen:true, Conflict:false, Ended:true } || row.Title != p.Title ||
+                row.Button != p.Button || row.Pattern != p.Pattern || !RoundState.Aligned(read,row) ||
+                row.Left?.Raw != p.Left?.Raw || row.Right?.Raw != p.Right?.Raw ||
+                (p.Side == 1 ? row.Left?.Raw : row.Right?.Raw) != p.Raw) return null;
+            var restored = p with { Mc = true, Trusted = true, Reason = "" };
+            return restored.CanAuto(cfg) && restored.Complete(catalog) ? restored : null;
+        }
         bool enough = p.StableReadings >= ReviewIssues.Required ||
             explicitRetry && p.StableReadings >= 1 && p.Title == read.Title && Tracker.VerifiedFrame(read);
         bool verified = p.Ended && !p.AwaitingReveal && p.Round == null && enough && read.Trusted && read.Jacket?.Agrees == true &&

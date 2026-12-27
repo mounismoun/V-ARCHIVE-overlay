@@ -28,15 +28,15 @@ internal static partial class LayoutFinder
     // Anchor every field to the unique gold YOU arrow, never to a fixed seat.
     internal static int? TeamRow(Mat img, Layout layout)
     {
-        using var gutter = new Mat(img,layout.Field(120,535,84,765));
-        using var strip = gutter.Resize(new Size(84,765));
+        using var gutter = new Mat(img,layout.Field(120,535,90,765));
+        using var strip = gutter.Resize(new Size(90,765));
         using var mask = new Mat();
         Cv2.InRange(strip,new Scalar(0,145,175),new Scalar(125,255,255),mask);
         using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect,new Size(7,5));
         Cv2.MorphologyEx(mask,mask,MorphTypes.Close,kernel);
         Cv2.FindContours(mask,out Point[][] contours,out _,RetrievalModes.External,ContourApproximationModes.ApproxSimple);
         var tags = contours.Select(c => Cv2.BoundingRect(c))
-            .Where(r => r.Width is >= 46 and <= 72 && r.Height is >= 19 and <= 34 && r.Left is >= 9 and <= 21).ToArray();
+            .Where(r => r.Width is >= 46 and <= 72 && r.Height is >= 19 and <= 34 && r.Left is >= 9 and <= 26).ToArray();
         if (tags.Length != 1) return null;
         return 535 + tags[0].Y + tags[0].Height / 2;
     }
@@ -56,7 +56,7 @@ internal sealed partial class Analyzer
             boxes.Add(new Region(label,rect));
             return new Mat(img,rect);
         }
-        using var marker = Field("YOU",133,y-15,61,30);
+        using var marker = Field("YOU",132,y-15,72,30);
         using var key = Field("KEY",779,y-37,55,74);
         using var patternBox = Field("PATTERN",974,y-23,154,46);
         using var score = Field("SCORE",2035,y-36,265,57);
@@ -92,7 +92,19 @@ internal sealed partial class Analyzer
         using var line = Field("SONG",1732,124,615,45);
         using var artist = Field("ARTIST",1732,170,615,34);
         using var cover = Field("JACKET",1599,107,120,120);
-        var song = Identify(FindSong(line,artist,db),cover,db);
+        var text = FindSong(line,artist,db);
+        var song = Identify(text,cover,db);
+        // The English/Korean OCR models may return no title for a kanji-only song.
+        // Only accept a strong jacket corroborated by a unique, exact composer credit.
+        if (text.Song == null && song is { Song: { } candidate, Jacket: { Conflict: false } jacket })
+        {
+            var credit = Catalog.Key(candidate.Composer);
+            bool Matches(Reading r) => r.Confidence >= .85 && Catalog.Key(r.Text) == credit;
+            if (credit.Length >= 5 && Matches(Ko.Read(artist)) &&
+                (Matches(En.Read(artist)) || Matches(Ko.Read(artist,invert:true))) &&
+                db.Songs.Count(s => Catalog.Key(s.Composer) == credit) == 1)
+                song = song with { Certain = true, Jacket = jacket with { Agrees = true }, Issue = null };
+        }
         var errors = new List<string>();
         if (!own) errors.Add("YOU 행의 게임 닉네임");
         if (!song.Certain) errors.Add(song.Issue ?? "곡명");

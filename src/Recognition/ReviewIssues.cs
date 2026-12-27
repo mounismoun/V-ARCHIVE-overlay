@@ -17,6 +17,8 @@ internal static class ReviewIssues
         if (p.AwaitingReveal)
             return "리절트 연출 완료를 확인하지 못했습니다. 아이템 창이 있으면 닫고 하단 조작 안내와 점수가 모두 나올 때까지 기다려 주세요.";
         if (p.Conflict) return $"{p.SongCheck}\n곡 이동이 끝난 뒤 확인하거나 설정에서 곡 DB·재킷을 갱신해 주세요.";
+        if (p.Round != null && p.Reason == RoundState.ComboIssue && p.Breaks == 0 && p.Mc == null)
+            return "BREAK 0은 확인했지만 본인 기어의 콤보 종료 연출을 확인하지 못했습니다. 검토함에서 원본 재판독을 시도해 주세요.";
         if (p.Battle) return p.Reason + "\n검토함에서 본인 위치와 판정, 결과 화면을 확인해 주세요.";
         if (p.Breaks == null && p.Mc == null)
             return "BREAK 횟수를 확인하지 못했습니다. 화면이 어두워지기 전 중앙과 왼쪽 판정표의 붉은 숫자가 모두 보이게 해 주세요.";

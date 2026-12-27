@@ -31,8 +31,9 @@ internal static partial class Program
             Line("988888",1560,440,224,50);
             void Tag(int cy)
             {
-                Box(Brushes.Gold,135,cy-13,61,26);
-                Line("YOU",140,cy-8,47,16,Brushes.Black);
+                int x = seat == 0 ? 142 : 135;
+                Box(Brushes.Gold,x,cy-13,61,26);
+                Line("YOU",x+5,cy-8,47,16,Brushes.Black);
             }
             int y = 616 + seat * 120;
             if (scene != "missing") Tag(y);

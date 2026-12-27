@@ -1,6 +1,39 @@
 using OpenCvSharp;
 namespace VTrack.Recognition;
 
+internal sealed partial class Analyzer
+{
+    // Some gears display two slanted white words without a coloured crown.
+    // Read both lines only within the player's verified lane, outside the scoreboard.
+    internal bool WhiteFinish(Mat frame, Layout layout, List<Region> regions)
+    {
+        if (layout.Gear is not (1 or 2 or 3) || frame.Width < frame.Height) return false;
+        var game = LayoutFinder.Frames(frame,false).First();
+        int center = layout.Gear switch { 1 => 435, 2 => 1280, _ => 2125 };
+        var rect = game.Field(center-240,210,480,460);
+        if (rect.IntersectsWith(layout.Frame) || !LayoutFinder.Inside(frame,rect)) return false;
+        using var crop = new Mat(frame,rect);
+        using var mask = new Mat();
+        Cv2.InRange(crop,Scalar.All(205),Scalar.All(255),mask);
+        double white = Cv2.CountNonZero(mask) / (double)mask.Total();
+        if (white is < .14 or > .58) return false;
+        Point2f At(float x,float y) => new(x*rect.Width/480,y*rect.Height/460);
+        using var transform = Cv2.GetAffineTransform(
+            new[] { At(6,103),At(486,7),At(-6,453) },
+            new[] { new Point2f(0,0),new Point2f(480,0),new Point2f(0,350) });
+        using var upright = new Mat();
+        Cv2.WarpAffine(mask,upright,transform,new Size(480,350));
+        using var top = new Mat(upright,new Rect(80,0,320,170));
+        var a = En.Read(top,stretch:1.5);
+        if (a.Confidence < .8 || Catalog.Key(a.Text) != "MAX") return false;
+        using var bottom = new Mat(upright,new Rect(0,175,480,175));
+        var b = En.Read(bottom,stretch:1.5);
+        if (b.Confidence < .8 || Catalog.Key(b.Text) != "COMBO") return false;
+        regions.Add(new Region("MAX COMBO",rect));
+        return true;
+    }
+}
+
 // A large result emblem above a lane is additional end evidence only. Never derive the
 // player's MC or identity from the side of the panel where an emblem happens to be.
 internal static class RoundEnd
