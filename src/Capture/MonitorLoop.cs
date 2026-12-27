@@ -40,7 +40,8 @@ internal sealed class MonitorLoop : IDisposable
         image.Freeze();
         return image;
     }
-    sealed record Frame(IntPtr Game, Preferences Config, Mat Image, Layout Layout, long Ms, int Generation, long CapturedAt) : IDisposable
+    sealed record Frame(IntPtr Game, Preferences Config, Mat Image, Layout Layout, long Ms, int Generation, long CapturedAt,
+        bool Waiting = false) : IDisposable
     {
         public void Dispose() => Image.Dispose();
     }
@@ -62,7 +63,9 @@ internal sealed class MonitorLoop : IDisposable
         if (Interlocked.CompareExchange(ref request,scan,null) != null)
             throw new InvalidDataException("이미 화면 기록을 읽고 있습니다.");
         try { return await scan.Done.Task.WaitAsync(TimeSpan.FromSeconds(4),ct); }
-        catch (TimeoutException) { throw new InvalidDataException("화면을 제때 캡처하지 못했습니다. 게임 창을 활성화하고 창 모드 또는 보더리스를 확인해 주세요."); }
+        catch (TimeoutException) { throw new InvalidDataException(Layout.SingleResult(scan.Target)
+            ? "결과 확인을 마치지 못했습니다. 하단 키 안내가 모두 보인 뒤 다시 눌러 주세요."
+            : "화면을 제때 캡처하지 못했습니다. 게임 창을 활성화하고 창 모드 또는 보더리스를 확인해 주세요."); }
         finally { Interlocked.CompareExchange(ref request,null,scan); }
     }
     bool CheckSelection(Frame f)
@@ -84,6 +87,7 @@ internal sealed class MonitorLoop : IDisposable
             {
                 if (f.Layout.Kind != scan.Target || f.Config.GameNick != settings().GameNick)
                     throw new InvalidDataException("결과 화면 또는 게임 닉네임이 바뀌어 전송을 취소했습니다.");
+                if (f.Waiting) return false;
                 // Let the normal pipeline establish ownership on the first result frame.
                 if (tracker.LastScreen != scan.Target && scan.Retry()) return false;
                 var analysis = analyzer.Read(f.Image,db,f.Config,f.Layout);
@@ -252,7 +256,8 @@ internal sealed class MonitorLoop : IDisposable
                         };
                         // Check for the first skippable frame frequently without flooding
                         // the OCR queue with animation frames or persisting partial results.
-                        if (layout.Kind == Screen.Freestyle && !requested && !LayoutFinder.FreestyleRevealed(image,layout))
+                        bool waiting = LayoutFinder.WaitingForResult(image,layout);
+                        if (waiting && !requested)
                         {
                             if (previewAt < 0) previewAt = now;
                             if (now - previewAt < 4000) delay = 40;
@@ -260,7 +265,7 @@ internal sealed class MonitorLoop : IDisposable
                             nextPreview = now + 320;
                         }
                         else { previewAt = -1; nextPreview = 0; }
-                        writer.TryWrite(new(game,cfg,image,layout,now,generation,capturedAt));
+                        writer.TryWrite(new(game,cfg,image,layout,now,generation,capturedAt,waiting));
                         image = null; // ownership passed to the bounded queue
                     }
                     finally { image?.Dispose(); }
@@ -351,15 +356,15 @@ internal sealed class MonitorLoop : IDisposable
         else if (layout.Kind is not (Screen.Select or Screen.Other)) reader.Reset();
         // An incomplete result can stay on screen indefinitely. Keep watching for
         // late evidence at a lower cost after the same failed read repeats.
-        bool throttle = layout.Kind == Screen.Freestyle ||
-            layout.Kind is Screen.OpenGroup or Screen.OpenDuel && tracker.Current?.OpenControls == true;
+        bool throttle = !f.Waiting && (layout.Kind == Screen.Freestyle ||
+            layout.Kind is Screen.OpenGroup or Screen.OpenDuel && tracker.Current?.OpenControls == true);
         if (throttle && tracker.LastScreen == layout.Kind &&
             tracker.Samples >= 5 && !tracker.Settled && f.Ms < nextResultScan) return;
         nextResultScan = throttle ? f.Ms + 450 : 0;
         Analysis? scan = null;
         if (layout.Kind == Screen.Round && !tracker.Spectator ||
             layout.Kind == Screen.MatchResult && tracker.NeedSummary ||
-            layout.IsResult && layout.Kind != Screen.MatchResult && (!tracker.Settled || layout.Kind != tracker.LastScreen))
+            !f.Waiting && Layout.SingleResult(layout.Kind) && (!tracker.Settled || layout.Kind != tracker.LastScreen))
             scan = analyzer.Read(game,songs(),cfg,layout,tracker.VerifiedLane,tracker.WantRow);
         if (settings().Profile != cfg.Profile || settings().GameNick != cfg.GameNick) return;
         if (layout.Kind == Screen.MatchResult)
@@ -381,7 +386,7 @@ internal sealed class MonitorLoop : IDisposable
         else
         {
             var p = scan?.Result;
-            if (p is { HasReading: true })
+            if (p is { HasReading:true, AwaitingReveal:false })
             {
                 if (layout.Kind == Screen.Round)
                 {
@@ -396,7 +401,7 @@ internal sealed class MonitorLoop : IDisposable
             actions.AddRange(tracker.Observe(layout,p,f.Ms));
         }
         if (layout.Kind != Screen.Round) { panel = null; lastValues = null; }
-        bool shortResult = exit.Observe(layout,scan?.Result,tracker.Settled,f.Ms);
+        bool shortResult = exit.Observe(layout,scan?.Result,tracker.Settled,f.Ms,f.Waiting);
         foreach (var p in actions)
             save(shortResult && !p.Battle && !p.Trusted && !p.Conflict && p.StableReadings < ReviewIssues.Required
                 ? p with { ShortResult = true } : p);
@@ -419,16 +424,15 @@ internal sealed class MonitorLoop : IDisposable
         if (exit.ReturnedToMenu && actions.Count == 0 && tracker.Current == null)
             failure = shortResult ? "결과를 읽기 전에 리절트가 닫혔습니다.\n" + ReviewIssues.EnterTip :
                 "결과 화면에서 곡명과 성적을 읽지 못했습니다. 점수와 하단 안내가 가려지지 않았는지 확인해 주세요.";
-        if (layout.Kind == Screen.Freestyle && !tracker.Settled &&
-            scan?.Result is { HasReading:true } or { Title:not null, Button:not null, Pattern:not null })
+        if (!tracker.Settled && (f.Waiting || layout.Kind == Screen.Freestyle &&
+            scan?.Result is { HasReading:true } or { Title:not null, Button:not null, Pattern:not null }))
         {
             if (unreadSince < 0) unreadSince = f.Ms;
-            if (!warned && f.Ms - unreadSince > 2300)
+            if (!warned && f.Ms - unreadSince > (f.Waiting ? 5000 : 2300))
             {
                 warned = true;
-                failure = scan?.Result is { Trusted: false } incomplete ?
-                    incomplete.AwaitingReveal ? "결과 연출 완료를 기다리고 있습니다. 아이템 창을 닫고 점수와 하단 안내가 보이게 해 주세요." :
-                        ReviewIssues.Explain(incomplete) :
+                failure = f.Waiting ? "결과 화면 하단의 키 안내가 모두 보일 때까지 기다려 주세요. 가려진 상태에서는 캡처하지 않습니다." :
+                    scan?.Result is { Trusted: false } incomplete ? ReviewIssues.Explain(incomplete) :
                     $"결과 수치를 반복해서 읽지 못했습니다({game.Width}×{game.Height}). 화면 잘림이나 가림을 확인해 주세요.";
             }
         }

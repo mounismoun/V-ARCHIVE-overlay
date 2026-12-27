@@ -24,7 +24,7 @@ internal static partial class Program
         {
             var target = layout with { Kind = kind };
             var manual = new Tracker();
-            var read = kind == Screen.Freestyle ? ready : ready with { OpenMatch=true, Side=1, Player="fixture", IdentitySeen=true };
+            var read = kind == Screen.Freestyle ? ready : ready with { OpenMatch=true, OpenControls=true, Side=1, Player="fixture", IdentitySeen=true };
             var value = SelectionScore.FromResult(read,cfg,db);
             manual.Observe(target,read,0);
             var claimed = manual.ClaimResult(target,read,value);
@@ -49,7 +49,7 @@ internal static partial class Program
                 Player=cfg.GameNick, IdentitySeen=true, OpenPower=true };
             var final = open with { OpenControls=true, Picture=new([3],3,"result") };
             var pending = new Tracker();
-            var unknown = open with { Trusted=false, IdentitySeen=false };
+            var unknown = final with { Trusted=false, IdentitySeen=false };
             for (int i=0;i<10;i++)
                 Check(pending.Observe(target,unknown,i*300).Count==0 && !pending.Settled,"keep reading online name");
             Check(pending.Observe(target,final,3000).Single() is { Trusted:true, Picture.At:3 } &&
@@ -59,16 +59,21 @@ internal static partial class Program
             Check(delayed.Observe(target,final,1400).Single().OpenControls,"capture after reveal");
             var quickExit = new Tracker();
             for (int i=0;i<3;i++) quickExit.Observe(target,open,i*160);
-            Check(quickExit.Flush() is { Trusted:true, StableReadings:3 },"stable online result before quick exit");
+            Check(quickExit.Flush()==null,"stable online numbers are not completion evidence");
             quickExit = new Tracker();
             quickExit.Observe(target,open,0);
-            Check(quickExit.Flush() is { Trusted:false },"one animation frame cannot pass");
+            Check(quickExit.Flush()==null,"one animation frame never enters the inbox");
             var hidden = new Tracker();
-            for (int i=0;i<4;i++) hidden.Observe(target,open,i*420);
-            Check(hidden.Observe(target,open,1680).Single().Trusted,"stable fallback if controls obscured");
+            for (int i=0;i<12;i++)
+                Check(hidden.Observe(target,open,i*420).Count==0 && hidden.Current==null && hidden.Samples==0,
+                    "even a long animation is never stored");
+            Check(hidden.Observe(target,open with { Jacket=new(81,"Nightmare",false,true) },5200).Count==0 &&
+                hidden.Retrying==0 && hidden.Observe(target,final,5400).Single().Picture?.At==3,
+                "obscured jacket does not spend retries before controls");
+            Throws<InvalidDataException>(()=>SelectionScore.FromResult(open,cfg,db));
             var failed = new Tracker();
             failed.Observe(target,unknown with { OpenControls=true, Picture=final.Picture },0);
-            failed.Observe(target,unknown,300);
+            failed.Observe(target,open,300);
             failed.Observe(select,null,600);
             Check(failed.Observe(select,null,800).Single() is { Trusted:false, Picture.At:3 } &&
                 failed.Flush()==null,"use complete review frame once");
@@ -85,7 +90,7 @@ internal static partial class Program
         var skip = new Tracker();
         skip.Observe(layout, early, 0);
         skip.Observe(select, null, 180);
-        var partial = skip.Observe(select, null, 500).Single();
+        Check(skip.Observe(select, null, 500).Count==0 && skip.Flush()==null,"no partial freestyle capture");
         var exit = new Capture.FreestyleExit();
         Check(!exit.Observe(layout,early,false,0) && !exit.Observe(default,null,false,150) &&
             !exit.Observe(select,null,false,300) && exit.Observe(select,null,false,500) &&
@@ -118,8 +123,8 @@ internal static partial class Program
         exit.Observe(layout,level with { OpenMatch=true },false,0);
         exit.Observe(select,null,false,160);
         Check(!exit.Observe(select,null,false,320),"no freestyle tip for online results");
-        Check(!partial.Trusted && partial.Reason.Contains("연출 완료") && partial.Reason.Contains("MAX COMBO"),
-            "early exit explains incomplete result and missing badge");
+        Check(!exit.Observe(layout,null,false,0,true) && !exit.Observe(select,null,false,150) &&
+            exit.Observe(select,null,false,320),"early exit warning without OCR or a review");
         var old = ReviewIssues.Describe(waiting with { StableReadings = 1 }, "원본 재판독 · 곡과 채보를 확인해 주세요.");
         Check(old.Contains("MAX COMBO") && old.Contains("1/3") && !old.Contains("채보"), "legacy review shows actual blockers");
 

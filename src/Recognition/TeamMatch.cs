@@ -113,9 +113,11 @@ internal sealed partial class Analyzer
         if (song.Song?.ChartAt(button,pattern) == null) errors.Add("채보");
         if (raw / 100 != rate) errors.Add("개인 정확도·원점수");
         if (!badgeOk || breaks == null) errors.Add(ReviewIssues.Combo(breaks,rate));
+        bool revealed = LayoutFinder.OpenRevealed(img,layout);
         var play = new Play
         {
-            Profile = cfg.Profile, MatchMode = "team", OpenMatch = true, MainPanel = true, Ended = true,
+            Profile = cfg.Profile, MatchMode = "team", OpenMatch = true, MainPanel = true,
+            Ended = revealed, AwaitingReveal = !revealed, OpenControls = revealed,
             Title = song.Song?.Title, Name = song.Song?.Name ?? song.Label, Jacket = song.Jacket,
             Judge = "NM", Button = button, Pattern = pattern, Rate = rate, Raw = raw, Breaks = breaks, Mc = mc,
             Left = new(name,rate,breaks,button,pattern,raw,mc), Side = 1, Player = cfg.GameNick,

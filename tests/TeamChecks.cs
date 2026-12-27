@@ -20,6 +20,11 @@ internal static partial class Program
             void Box(Brush b,int x,int top,int w,int h) => dc.DrawRectangle(b,null,new System.Windows.Rect(x,top,w,h));
             void Line(string text,int x,int top,int w,int h,Brush? b=null) => Label(dc,text,x,top,w,h,b ?? Brushes.White);
             Box(Brushes.Black,0,0,2560,1440);
+            foreach (var (x,w) in new[] { (1753,53),(1982,32),(2241,53) })
+            {
+                Box(Brushes.LightGray,x,1376,w,32);
+                Box(Brushes.Black,x+10,1385,w-20,14);
+            }
             Line("VICTORY",212,116,412,80);
             Box(Brushes.Gray,1600,106,120,120);
             Box(Brushes.Blue,1620,146,60,60);

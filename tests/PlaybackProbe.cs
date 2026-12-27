@@ -101,6 +101,7 @@ internal static class PlaybackProbe
                 if (f.Layout.Kind == Screen.Loading && f.SelectedSong != null) selectedSong.TrySetResult(f.SelectedSong);
                 if (f.Layout.Kind == Screen.Select) Interlocked.Increment(ref selected);
                 if (f.Layout.IsResult) onResult.TrySetResult(f.Layout.Kind);
+                if (earlyExit && f.Failure?.Contains("Enter")==true) done.TrySetResult();
                 if (focusPlay != null)
                 {
                     if (f.Failure != null) throw new Exception(f.Failure);
@@ -111,12 +112,7 @@ internal static class PlaybackProbe
             {
                 if (earlyExit)
                 {
-                    if (!p.ShortResult || p.Trusted || !ReviewIssues.Explain(p).Contains("Enter"))
-                        throw new Exception("missing early exit advice");
-                    SaveCapture(p,true);
-                    Interlocked.Increment(ref saves);
-                    done.TrySetResult();
-                    return;
+                    throw new Exception("animation saved before reveal");
                 }
                 if (resultShortcut)
                 {
@@ -153,8 +149,8 @@ internal static class PlaybackProbe
                     source.Source = new BitmapImage(new Uri(Path.GetFullPath(select)));
                     await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     await Task.Delay(500);
-                    if (saves != 1 || store.Counts(0) != (0,1,0)) throw new Exception("unexpected review count");
-                    Console.WriteLine("PASS early exit advice, one review, no upload");
+                    if (saves != 0 || store.Counts(0) != (0,0,0)) throw new Exception("unexpected review count");
+                    Console.WriteLine("PASS early exit advice, no review or upload");
                     exit = 0;
                     return;
                 }

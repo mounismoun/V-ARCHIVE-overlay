@@ -65,6 +65,7 @@ internal static partial class Program
         if (args[0] == "--ladder-originals") return LadderOriginals(engine,db,args);
         if (args[0] == "--online-recovery") return OnlineRecovery(engine,db,args);
         if (args[0] == "--open-cards") return OpenCards(engine,db,args);
+        if (args[0] == "--open-reveal") return OpenReveal(engine,db,args);
         if (args[0] == "--batch-review")
         {
             var cache = new Storage.JacketCache(args[1]);

@@ -73,6 +73,30 @@ internal static partial class LayoutFinder
         return Cv2.CountNonZero(mask) > .015 * box.Total();
     }
 
+    // The same three keycaps appear further left on the team scoreboard.
+    // Check the dark margin above each key so bright scenery cannot pass on its own.
+    internal static bool OpenRevealed(Mat img, Layout r)
+    {
+        bool Key(int x, int width, int offset)
+        {
+            var box = r.Field(x,1376,width,32);
+            box.X += offset;
+            var above = r.Field(x,1364,width,8);
+            above.X += offset;
+            return HasEdges(img,box) && White(img,box) > .25 && White(img,above) < .12;
+        }
+        int space = r.Kind == Screen.Team ? 1753 : 1859;
+        bool Footer(int offset) => Key(space+488,53,offset) && Key(space+229,32,offset) && Key(space,53,offset);
+        return Footer(0) || r.Edge != 0 && Footer(r.Edge);
+    }
+
+    internal static bool WaitingForResult(Mat img, Layout r) => r.Kind switch
+    {
+        Screen.OpenDuel or Screen.OpenGroup or Screen.Team => !OpenRevealed(img,r),
+        Screen.Freestyle => !FreestyleRevealed(img,r),
+        _ => false
+    };
+
     // The central score appears before the controls, DJ POWER number and MC stamp.
     // Check the actual bottom keycaps, not the always-visible DJ POWER label.
     internal static bool FreestyleRevealed(Mat img, Layout r)

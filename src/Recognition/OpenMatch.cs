@@ -132,16 +132,10 @@ internal sealed partial class Analyzer
         var own = side == 1 ? l.Data : side == 2 ? r.Data : null;
         bool trusted = own != null && side == named && named == marked && song.Certain &&
             (side == 1 ? l.Certain : r.Certain) && song.Song?.ChartAt(own.Button, own.Pattern) != null;
-        // In Open Match the final navigation bar has Space, F9 and Enter.
-        // Do not accept an early animation as a single verified frame.
-        bool Keycap(int x, int w)
-        {
-            var box = layout.Field(x,1376,w,33);
-            return LayoutFinder.HasEdges(img,box) && LayoutFinder.White(img,box) > .25;
-        }
+        bool revealed = LayoutFinder.OpenRevealed(img,layout);
         var play = new Play
         {
-            Profile = prefs.Profile, OpenMatch = true, MainPanel = group, Ended = true,
+            Profile = prefs.Profile, OpenMatch = true, MainPanel = group, Ended = revealed, AwaitingReveal = !revealed,
             Jacket = song.Jacket,
             Title = song.Song?.Title, Name = song.Song?.Name ?? song.Label, Judge = "NM",
             Button = own?.Button, Pattern = own?.Pattern, Rate = own?.Rate, Breaks = own?.Breaks,
@@ -150,7 +144,7 @@ internal sealed partial class Analyzer
             Trusted = trusted,
             OpenPower = side == 1 ? l.Local : side == 2 && r.Local,
             OpenClippedMx = clippedMx,
-            OpenControls = Keycap(2088,32) && Keycap(2347,53) && Keycap(1859,53),
+            OpenControls = revealed,
             Reason = song.Issue ?? (trusted ? "" : side == 0 ? "본인 기록 선택 필요" : named == 0 ? "게임 닉네임과 본인 기록 확인" : "오픈 매치 기록 확인")
         };
         return new(layout, play, boxes, $"{play.Name} · {play.ChartLabel} · {Format.Rate(play.Rate)}");

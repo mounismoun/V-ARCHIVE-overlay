@@ -16,7 +16,7 @@ internal sealed class FreestyleExit
         ReturnedToMenu = false;
     }
 
-    public bool Observe(Layout layout, Play? read, bool settled, long ms)
+    public bool Observe(Layout layout, Play? read, bool settled, long ms, bool waiting = false)
     {
         ReturnedToMenu = false;
         if (settled || read is { Conflict:true } || read is { Battle:true })
@@ -27,9 +27,9 @@ internal sealed class FreestyleExit
         if (layout.Kind == Screen.Freestyle)
         {
             selections = 0;
-            if (read is not ({ HasReading:true } or { Title:not null, Button:not null, Pattern:not null })) return false;
+            if (!waiting && read is not ({ HasReading:true } or { Title:not null, Button:not null, Pattern:not null })) return false;
             if (first < 0) first = ms;
-            if (!read.AwaitingReveal && revealed < 0) revealed = ms;
+            if (!waiting && read is { AwaitingReveal:false } && revealed < 0) revealed = ms;
             last = ms;
             return false;
         }

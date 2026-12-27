@@ -7,6 +7,50 @@ namespace VTrack.Tests;
 
 internal static partial class Program
 {
+    static int OpenReveal(Analyzer engine, Catalog db, string[] args)
+    {
+        var cache = new JacketCache(args[1]);
+        db = new Catalog(db.Songs,cache);
+        cache.Load(db,null,null,default).GetAwaiter().GetResult();
+        var cfg = new Preferences { UserNo=7, GameNick=args[2] };
+        for (int i=3;i<args.Length;i++)
+        {
+            using var original = Cv2.ImRead(args[i]);
+            foreach (int h in new[] {1440,1080,720})
+            {
+                using var frame = original.Resize(new Size(h*16/9,h),0,0,InterpolationFlags.Area);
+                var scan = engine.Read(frame,db,cfg);
+                var layout = scan.Layout;
+                var p = scan.Result!;
+                var tracker = new Tracker();
+                if (i==3)
+                {
+                    Check(layout.Kind==Screen.OpenGroup && LayoutFinder.WaitingForResult(frame,layout) &&
+                        p.AwaitingReveal && !p.CanAuto(cfg),$"O'men waits for controls {h}");
+                    if (h==1440) Check(p is { Name:"O'men", Button:4, Pattern:"SC", Rate:9858, Raw:985869,
+                        Breaks:7, IdentitySeen:true, Jacket.Agrees:true },"complete numbers on incomplete screen");
+                    for (int n=0;n<15;n++)
+                        Check(tracker.Observe(layout,p,n*360).Count==0,"no timeout fallback");
+                    Check(tracker.Current==null && tracker.Flush()==null,"no animation in review");
+                    Throws<InvalidDataException>(()=>SelectionScore.FromResult(p,cfg,db));
+                    continue;
+                }
+                Check(layout.Kind is Screen.OpenGroup or Screen.OpenDuel or Screen.Team &&
+                    !LayoutFinder.WaitingForResult(frame,layout) && p.OpenControls,$"full result {i} {h}");
+                if (h==1440 && layout.Kind==Screen.OpenGroup)
+                    Check(tracker.Observe(layout,p,0).Single().Trusted && tracker.Flush()==null,"ready on first skippable frame");
+                foreach (var x in new[]{1859,2088,2347})
+                {
+                    using var hidden = frame.Clone();
+                    Cv2.Rectangle(hidden,layout.Field(x-(layout.Kind==Screen.Team?106:0),1372,55,39),Scalar.Black,-1);
+                    Check(LayoutFinder.WaitingForResult(hidden,layout),$"missing key {x} {h}");
+                }
+            }
+            Console.WriteLine($"PASS result evidence {i-2} at 1440/1080/720p");
+        }
+        return 0;
+    }
+
     static int OpenCards(Analyzer engine, Catalog db, string[] args)
     {
         var cache = new JacketCache(args[1]);
@@ -30,7 +74,7 @@ internal static partial class Program
                 foreach (var image in new[] {frame,jpeg})
                 {
                     var read = engine.Read(image,db,cfg).Result!;
-                    Check(read is { MainPanel:true, IdentitySeen:true, Jacket.Agrees:true } && read.CanAuto(cfg) &&
+                    Check(read is { MainPanel:true, IdentitySeen:true, Jacket.Agrees:true } && read.CanAuto(cfg)==footer &&
                         read.Button==button && read.Pattern==chart && read.Raw==score && read.Rate==score/100 &&
                         read.Breaks==breaks && read.Mc==(breaks==0) && Tracker.VerifiedOpen(read)==footer,
                         $"open card {i+1} {h}p JPEG={image==jpeg} {read.Reason}");
@@ -43,7 +87,7 @@ internal static partial class Program
                         {
                             using var store=new Store(folder);
                             store.Settings=cfg;
-                            var old=read with { Trusted=false, IdentitySeen=false, Pattern="SC", StableReadings=3,
+                            var old=read with { Trusted=false, IdentitySeen=false, Pattern="SC", StableReadings=3, Ended=true, AwaitingReveal=false,
                                 Left=read.Left! with { Nick=cfg.GameNick+"+e",Pattern="SC" },
                                 Picture=new(File.ReadAllBytes(args[3+i]),5000,"result") };
                             Check(store.Save(old,db,true,false)!=null && store.Attach(old)==null,"save clipped MX review");

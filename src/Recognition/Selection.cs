@@ -8,6 +8,8 @@ internal sealed record SelectionScore(int Profile, Song Song, int Button, string
 {
     public static SelectionScore FromResult(Play p, Preferences cfg, Catalog db)
     {
+        if (p.AwaitingReveal || p.OpenMatch && !p.OpenControls)
+            throw new InvalidDataException("결과 화면 하단의 키 안내가 모두 보인 뒤 다시 눌러 주세요.");
         if (p.Round != null || p.Battle && !p.OpenMatch || p.Judge != "NM")
             throw new InvalidDataException("프리스타일, 일반 오픈 매치, 팀 매치 결과에서만 전송할 수 있습니다.");
         if (p.MatchMode == "team" && !p.IdentitySeen)
