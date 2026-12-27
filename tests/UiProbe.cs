@@ -32,6 +32,7 @@ internal static partial class Program
     {
         var folder = Path.GetFullPath(".test/ui-" + Guid.NewGuid().ToString("N"));
         var app = new App { TestHost = true }; app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        UpdateChecks();
         using var s = new Store(folder);
         var db = s.Songs();
         if (jackets != null)

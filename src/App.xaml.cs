@@ -5,6 +5,19 @@ using VTrack.Storage;
 [assembly: InternalsVisibleTo("VTrack.Tests")]
 namespace VTrack;
 
+internal static class Program
+{
+    [STAThread]
+    public static void Main()
+    {
+        // Installer callbacks must run before WPF, the single-instance mutex and the user DB.
+        Velopack.VelopackApp.Build().SetAutoApplyOnStartup(false).Run();
+        var app = new App();
+        app.InitializeComponent();
+        app.Run();
+    }
+}
+
 public partial class App : Application
 {
     internal bool TestHost { get; init; }
@@ -32,7 +45,7 @@ public partial class App : Application
         }
         catch (Exception e)
         {
-            string reason = e is FileNotFoundException ? "Data 폴더가 필요합니다. 압축을 모두 풀거나 Prepare-Data.ps1을 실행해 주세요." : "설치 폴더와 실행 환경을 확인해 주세요.";
+            string reason = e is FileNotFoundException ? "필수 파일이 없습니다. VTrack 설치 프로그램을 다시 실행해 주세요." : "설치 폴더와 실행 환경을 확인해 주세요.";
             MessageBox.Show($"{reason}\n{e.GetType().Name} (0x{e.HResult:X8})", "VTrack 시작 오류");
             Shutdown(1);
         }

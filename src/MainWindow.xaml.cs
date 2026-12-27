@@ -37,7 +37,7 @@ public partial class MainWindow : Window
     Row? detail;
     IntPtr handle;
     bool editAccount;
-    internal MainWindow(Store data,bool forTest = false,Api? client = null)
+    internal MainWindow(Store data,bool forTest = false,Api? client = null,IAppUpdates? updater = null)
     {
         store = data; test = forTest;
         preferences = store.Settings;
@@ -47,6 +47,8 @@ public partial class MainWindow : Window
         sync = new(store,api,vault);
         Palette.Apply(store.Dark);
         InitializeComponent();
+        updates = updater ?? (test ? null : new AppUpdates());
+        AppVersion.Text = $"VTrack v{AppUpdates.Version}";
         overlay = new() { Jackets = store.Jackets };
         loop = new MonitorLoop(() => catalog,() => preferences,OnFrame,OnSave,leaveResult:store.LeaveResult);
         sync.StatusChanged += UploadChanged;
@@ -80,6 +82,7 @@ public partial class MainWindow : Window
         else StartSetup(false,false);
         Loaded += (_,_) =>
         {
+            if (updates != null) StartUpdateCheck(false);
             if (test) return;
             hudTimer.Start();
             refreshTimer.Start();
@@ -352,6 +355,14 @@ public partial class MainWindow : Window
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
         loop.Dispose(); api.Dispose(); store.Dispose();
         lifetime.Dispose();
+        if (restartForUpdate)
+        {
+            try { updates!.Restart(); }
+            catch (Exception)
+            {
+                MessageBox.Show("업데이트를 시작하지 못했습니다. VTrack을 다시 열고 설정에서 업데이트를 확인해 주세요.","VTrack");
+            }
+        }
         closed = true;
         _ = Dispatcher.BeginInvoke(Close);
     }

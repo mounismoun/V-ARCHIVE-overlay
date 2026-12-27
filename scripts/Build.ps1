@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$SkipRestore,[switch]$SkipZip)
+param([switch]$SkipRestore,[switch]$SkipZip,[switch]$SkipInstaller)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Push-Location $root
@@ -46,15 +46,31 @@ try {
         }
     }
     Copy-Item -LiteralPath 'QUICKSTART.txt','INGAME-TEST.txt' -Destination $folder
-    if (!$SkipZip) {
+    if (!$SkipZip -or !$SkipInstaller) {
         # Refuse to include any local credentials, screenshots or play history left in the output folder.
         $files = 'VTrack.exe','createdump.exe','VTrack.deps.json','VTrack.runtimeconfig.json','QUICKSTART.txt','INGAME-TEST.txt',
-            'Data/en.onnx','Data/korean.onnx','Data/en.txt','Data/korean.txt','Data/songs.json','Data/dlcs.json','Data/NOTICE.txt','Data/PaddleOCR-LICENSE.txt'
+            'Data/en.onnx','Data/korean.onnx','Data/en.txt','Data/korean.txt','Data/songs.json','Data/dlcs.json','Data/NOTICE.txt','Data/PaddleOCR-LICENSE.txt','Data/Velopack-LICENSE.txt'
         $private = Get-ChildItem -LiteralPath $folder -File -Force -Recurse | Where-Object {
             $rel = [IO.Path]::GetRelativePath($folder,$_.FullName).Replace('\','/')
             $rel -notin $files -and $rel -notmatch '^(?:[a-zA-Z-]+/)?[^/]+\.dll$' -and $rel -notmatch '^Licenses/microsoft\.[^/]+-(?:license|third-?party-?notices)(?:\.txt)?$'
         }
         if ($private) { throw 'Unexpected local files in publish folder. Move them to a private folder before packaging.' }
+    }
+    if (!$SkipInstaller) {
+        $toolVersion=([xml](Get-Content -Raw -LiteralPath 'src/VTrack.csproj')).Project.ItemGroup.PackageReference |
+            Where-Object Include -eq 'Velopack' | Select-Object -ExpandProperty Version
+        $toolDir=Join-Path $root ".tools/vpk-$toolVersion"
+        $vpk=Join-Path $toolDir 'vpk.exe'
+        if (!(Test-Path -LiteralPath $vpk)) {
+            dotnet tool install vpk --version $toolVersion --tool-path $toolDir --source https://api.nuget.org/v3/index.json
+            if ($LASTEXITCODE) {throw 'Velopack CLI installation failed'}
+        }
+        $release=Join-Path $root "dist/releases/$version"
+        & $vpk pack --runtime win-x64 --packId VTrack.App --packVersion $version --packTitle VTrack --packAuthors mounismoun --mainExe VTrack.exe --icon src/VTrack.ico --packDir $folder --outputDir $release --noPortable --delta None --framework vcredist143-x64
+        if ($LASTEXITCODE) {throw 'Installer build failed'}
+        Write-Output "Release assets: $release"
+    }
+    if (!$SkipZip) {
         $target=Join-Path $root "dist/$base.zip"
         if (Test-Path -LiteralPath $target) { $target=Join-Path $root ("dist/$base-"+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.zip') }
         Add-Type -AssemblyName System.IO.Compression.FileSystem

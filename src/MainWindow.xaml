@@ -66,9 +66,18 @@
        <Button Content="폴더 열기" Click="OpenFolder" VerticalAlignment="Center"/>
       </StackPanel>
      </DockPanel>
-     <Border Name="ProblemBar" Grid.Row="1" Margin="0,0,0,14" CornerRadius="5" Background="{DynamicResource Nav}" Padding="12,7" Visibility="Collapsed">
+     <StackPanel Grid.Row="1">
+      <Border Name="UpdateBar" Margin="0,0,0,14" CornerRadius="5" Background="{DynamicResource Tint}" Padding="14,8" Visibility="Collapsed">
+       <DockPanel>
+        <Button DockPanel.Dock="Right" Name="InstallUpdate" Click="InstallClicked" Style="{StaticResource Primary}" Content="업데이트 후 재시작"/>
+        <Button DockPanel.Dock="Right" Name="Later" Click="UpdateLater" Content="나중에" Style="{StaticResource Quiet}" Margin="8,0"/>
+        <TextBlock Name="UpdateMessage" TextWrapping="Wrap" VerticalAlignment="Center"/>
+       </DockPanel>
+      </Border>
+     <Border Name="ProblemBar" Margin="0,0,0,14" CornerRadius="5" Background="{DynamicResource Nav}" Padding="12,7" Visibility="Collapsed">
       <DockPanel><Button DockPanel.Dock="Right" Name="Fix" Click="FixProblem" Content="설정 열기" Style="{StaticResource Quiet}"/><TextBlock Name="Problem" TextWrapping="Wrap"/></DockPanel>
      </Border>
+     </StackPanel>
      <Grid Name="Pages" Grid.Row="2">
 
       <Grid Name="History">
@@ -349,6 +358,16 @@
           </DockPanel>
          </StackPanel>
         </DockPanel>
+        <Border Style="{StaticResource Rule}" Margin="0,24,0,0">
+         <DockPanel>
+          <TextBlock Style="{StaticResource SettingName}" Text="프로그램 정보"/>
+          <Button DockPanel.Dock="Right" Name="CheckUpdate" Content="업데이트 확인" Click="CheckClicked" Margin="10,0,0,0"/>
+          <StackPanel>
+           <TextBlock Name="AppVersion" FontWeight="SemiBold"/>
+           <TextBlock Name="UpdateState" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+          </StackPanel>
+         </DockPanel>
+        </Border>
        </StackPanel>
       </ScrollViewer>
      </Grid>
