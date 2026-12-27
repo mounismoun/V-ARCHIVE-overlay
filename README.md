@@ -1,4 +1,4 @@
-# VTrack 0.4.9
+# VTrack 0.4.10
 
 DJMAX RESPECT V의 플레이를 이 PC에 기록하고, 방금 끝난 곡의 정확도와 V-ARCHIVE 갱신 여부를 게임 위에 보여 주는 비공식 Windows 앱입니다. 프리스타일, 일반 오픈 매치, 팀 매치, 래더·VS를 지원합니다. 온라인 자동 판독은 실경기 검증이 필요한 단계입니다.
 
@@ -14,7 +14,7 @@ DJMAX RESPECT V의 플레이를 이 PC에 기록하고, 방금 끝난 곡의 정
 
 ## 실행하기
 
-1. Windows 10 2004 이상 또는 Windows 11 x64에서 `VTrack.App-win-Setup.exe`를 한 번 실행합니다. 이후 시작 메뉴에서 VTrack을 실행하세요. 이전 테스트용 VTrack이 켜져 있다면 먼저 종료하세요.
+1. Windows 10 2004 이상 또는 Windows 11 x64에서 [VTrack.App-win-Setup.exe](https://github.com/mounismoun/VTrack/releases/latest/download/VTrack.App-win-Setup.exe)를 한 번 실행합니다. 이후 시작 메뉴에서 VTrack을 실행하세요. 이전 테스트용 VTrack이 켜져 있다면 먼저 종료하세요.
 2. 처음에는 기본 또는 다크 테마를 고르고 V-ARCHIVE 닉네임과 공식 클라이언트 실행 폴더의 `account.txt`를 지정합니다. 닉네임과 사용자 번호를 맞춰 보고, 기록을 시험 등록하지 않고 연결합니다. 키의 등록 권한은 실제 전송 때 확인됩니다.
 3. DJMAX를 창 모드나 보더리스로 실행합니다. **프리스타일 선곡 또는 온라인 메뉴**에서 오른쪽 위 프로필이 잠시 보이게 해 주세요. 오른쪽 아래에 표시된 DJMAX 이름을 누르면 설정에서 직접 고정할 수 있습니다. 두 서비스의 이름은 달라도 됩니다.
 4. 로딩 화면에서 인식한 곡은 게임 오버레이와 앱 하단에 기본으로 표시됩니다. 플레이 중에는 앱에서만 보입니다. 게임 오버레이를 끄면 곡 선택과 결과 모두 앱에서만 보입니다. 로딩 화면은 플레이 횟수에 포함하지 않으며 등록할 곡과 성적은 결과 화면에서 별도로 확인합니다.
@@ -30,7 +30,7 @@ DJMAX RESPECT V의 플레이를 이 PC에 기록하고, 방금 끝난 곡의 정
 
 ## 앱 업데이트
 
-설치판은 시작할 때 [GitHub Releases](https://github.com/mounismoun/V-ARCHIVE-overlay/releases)에서 새 정식 버전을 확인합니다. 확인에 실패해도 앱은 계속 실행됩니다. 새 버전 안내에서 **업데이트 후 재시작**을 선택하면 VTrack이 직접 다운로드하고 검증한 뒤 설치하고 다시 열립니다. **나중에**를 누르면 이번 안내만 닫힙니다. 설정 하단의 **프로그램 정보 → 업데이트 확인**으로 다시 확인할 수 있습니다.
+설치판은 시작할 때 [GitHub Releases](https://github.com/mounismoun/VTrack/releases/latest)에서 새 정식 버전을 확인합니다. 확인에 실패해도 앱은 계속 실행됩니다. 새 버전 안내에서 **업데이트 후 재시작**을 선택하면 VTrack이 직접 다운로드하고 검증한 뒤 설치하고 다시 열립니다. **나중에**를 누르면 이번 안내만 닫힙니다. 설정 하단의 **프로그램 정보 → 업데이트 확인**으로 다시 확인할 수 있습니다.
 
 DJMAX를 종료한 뒤 진행하세요. 다운로드 중 게임이 실행되면 재시작을 보류합니다. 기본 설치 위치는 `%LOCALAPPDATA%\VTrack.App`이며 사용자 DB, 연결 정보, 캡처본은 별도 폴더 `%LOCALAPPDATA%\VTrack`에 유지합니다. 업데이트 요청에는 V-ARCHIVE 로그인 정보나 기록을 첨부하지 않습니다.
 
@@ -105,13 +105,13 @@ Windows x64, PowerShell 7 및 .NET 10 SDK 환경에서 실행합니다. 처음�
 .\scripts\Build.ps1 -SkipZip
 ~~~
 
-배포 파일은 `dist\releases\0.4.9`에 생성됩니다. 설치 파일은 [Microsoft Visual C++ x64 런타임](https://learn.microsoft.com/ko-kr/cpp/windows/latest-supported-vc-redist)을 확인합니다. 개발용 실행 폴더와 일반 ZIP에는 자동 업데이트가 적용되지 않습니다.
+배포 파일은 `dist\releases\0.4.10`에 생성됩니다. 설치 파일은 [Microsoft Visual C++ x64 런타임](https://learn.microsoft.com/ko-kr/cpp/windows/latest-supported-vc-redist)을 확인합니다. 개발용 실행 폴더와 일반 ZIP에는 자동 업데이트가 적용되지 않습니다.
 
 ### GitHub Releases에 배포하기
 
 1. 다음 버전을 만들 때는 `src/VTrack.csproj`의 Version을 올리고 안내 문서를 수정합니다. 패키지 ID `VTrack.App`과 채널 `win`은 유지합니다.
-2. 위 빌드가 생성한 같은 버전의 세 파일을 한 GitHub Release 초안에 함께 첨부합니다. 설치용 `VTrack.App-win-Setup.exe`, 업데이트 목록 `releases.win.json`, 실제 업데이트 파일 `VTrack.App-0.4.9-full.nupkg`입니다. 파일 이름을 바꾸지 마세요.
-3. 해당 버전 태그(예시 `v0.4.9`)와 변경 내역을 확인하고 정식으로 게시합니다. 빌드나 커밋만으로는 게시되지 않습니다. 다음 버전부터 기존 설치판에 안내가 나타납니다. 한 버전에 약 120MB의 전체 패키지를 사용합니다.
+2. 위 빌드가 생성한 같은 버전의 세 파일을 한 GitHub Release 초안에 함께 첨부합니다. 설치용 `VTrack.App-win-Setup.exe`, 업데이트 목록 `releases.win.json`, 실제 업데이트 파일 `VTrack.App-0.4.10-full.nupkg`입니다. 파일 이름을 바꾸지 마세요.
+3. 해당 버전 태그(예시 `v0.4.10`)와 변경 내역을 확인하고 최신 정식 릴리스(Latest)로 게시합니다. 설치판은 `releases/latest/download/`에서 목록과 패키지를 직접 받습니다. 빌드나 커밋만으로는 게시되지 않습니다. 다음 버전부터 기존 설치판에 안내가 나타납니다. 한 버전에 약 120MB의 전체 패키지를 사용합니다.
 
 현재 빌드는 Windows 코드 서명을 포함하지 않습니다. 공개 배포 전 코드 서명을 적용하려면 Velopack 패키징 단계에 서명 설정을 추가하세요. 패키지 SHA-256 검증은 같은 릴리스의 목록과 다운로드 파일이 일치하는지 확인합니다. 저장소의 릴리스 게시 권한을 제한하고 서명용 비밀 정보는 저장소에 넣지 마세요.
 

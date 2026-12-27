@@ -19,8 +19,9 @@ internal sealed class AppUpdates : IAppUpdates
     UpdateInfo? available;
     VelopackAsset? ready;
 
-    public AppUpdates() : this(new UpdateManager(new GithubSource(
-        "https://github.com/mounismoun/V-ARCHIVE-overlay", null, false))) { }
+    // Read the latest stable release assets directly, without sharing GitHub's anonymous API quota.
+    public AppUpdates() : this(new UpdateManager(new SimpleWebSource(
+        "https://github.com/mounismoun/VTrack/releases/latest/download/"))) { }
 
     internal AppUpdates(UpdateManager manager) => this.manager = manager;
     public bool Installed => manager.IsInstalled && manager.AppId == PackageId;
