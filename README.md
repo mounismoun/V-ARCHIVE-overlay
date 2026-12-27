@@ -2,6 +2,8 @@
 
 VTrack은 **DJMAX RESPECT V 플레이 기록을 자동으로 저장하고 [V-ARCHIVE](https://v-archive.net/)에 등록하는 Windows 앱**입니다. 곡이 끝나면 게임 화면에서 정확도, 콤보와 최고 기록 갱신 여부를 바로 확인할 수 있습니다. 같은 채보를 연습하면서 정확도가 어떻게 달라졌는지 그래프로 살펴보세요.
 
+VTrack은 AI 에이전트의 도움을 받아 개발되었습니다.
+
 **[Windows용 VTrack 다운로드](https://github.com/mounismoun/VTrack/releases/latest/download/VTrack.App-win-Setup.exe)** · [최신 버전 변경 사항](https://github.com/mounismoun/VTrack/releases/latest)
 
 Windows 10 버전 2004 이상 또는 Windows 11 · 64비트(x64)
