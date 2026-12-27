@@ -20,10 +20,30 @@ public partial class Overlay : Window
         SourceInitialized += (_, _) => { handle = new WindowInteropHelper(this).Handle; Desktop.Transparent(handle); };
     }
 
+    void SetLoading(bool loading)
+    {
+        Card.Height = loading ? 94 : 184;
+        ScoreRow.Height = new GridLength(loading ? 0 : 53);
+        Scores.Visibility = Summary.Visibility = loading ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal void PopulateLoading(Song track)
+    {
+        allowed = true;
+        shown = null;
+        corner = null;
+        SetLoading(true);
+        Cover.Source = Jackets?.Image(track.Title);
+        Remote.Text = "";
+        Song.Text = track.Name;
+        Chart.Text = $"선택한 곡    ·    {track.Composer}";
+    }
+
     internal void Populate(LedgerRow row,string name = "")
     {
         allowed = ResultStatus.Allowed(row);
         if (!allowed) { if (IsVisible) Hide(); return; }
+        SetLoading(false);
         var p = row.Play;
         if (shown != p.Id) corner = null;
         shown = p.Id;
@@ -39,11 +59,11 @@ public partial class Overlay : Window
         Player.Text = "DJMAX   " + (name.Length == 0 ? "닉네임 미확인" : name);
     }
 
-    internal static Rect Position(Rect area, Preferences pref, uint dpi, Layout layout, ref int? locked)
+    internal static Rect Position(Rect area, Preferences pref, uint dpi, Layout layout, ref int? locked, int height = 184)
     {
         if (area.Width < 360 || area.Height < 240) return default;
         double factor = Math.Min(Math.Min(area.Width * .46 / 380, area.Height * .46 / 184), Math.Max(1, dpi / 96d) * pref.Scale / 100);
-        int w = (int)(factor * 380), h = (int)(factor * 184), pad = Math.Max(8, (int)(factor * 16));
+        int w = (int)(factor * 380), h = (int)(factor * height), pad = Math.Max(8, (int)(factor * 16));
         int i = pref.Corner;
         if (pref.AvoidGear && layout.Gear != 0)
         {
@@ -57,7 +77,7 @@ public partial class Overlay : Window
     {
         if (!allowed || !pref.ShowOverlay) { if (IsVisible) Hide(); return; }
         if (!IsVisible || !pref.AvoidGear) corner = null;
-        var target = Position(area, pref, dpi, layout, ref corner);
+        var target = Position(area, pref, dpi, layout, ref corner, (int)Card.Height);
         if (target.Width == 0) { if (IsVisible) Hide(); return; }
         Opacity = pref.Opacity / 100d;
         if (IsVisible && previous == target) return;

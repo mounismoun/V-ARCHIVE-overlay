@@ -14,10 +14,18 @@ namespace VTrack.Tests;
 // Window -> D3D11 -> OCR -> stability gate -> SQLite -> HUD. Entirely local, no game process or credentials.
 internal static class PlaybackProbe
 {
-    public static int Run(string result, string select, bool open = false, string? expectedNick = null, string? conflictingImage = null)
+    public static int Run(string result, string select, bool open = false, string? expectedNick = null, string? conflictingImage = null,
+        string? animation = null, string? loading = null)
     {
         var app = new App { TestHost = true }; app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        var source = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(result))) };
+        var source = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(loading ?? animation ?? result))) };
+        var cover = new TextBlock
+        {
+            Text = "NEW ITEM", FontSize = 48, TextAlignment = TextAlignment.Center,
+            Padding = new Thickness(0, 180, 0, 0), Visibility = Visibility.Collapsed,
+            Background = System.Windows.Media.Brushes.MidnightBlue,
+            Foreground = System.Windows.Media.Brushes.White
+        };
         var field = new Window
         {
             Title = "VTrack  ·  자체 캡처 검사",
@@ -29,7 +37,7 @@ internal static class PlaybackProbe
             Height = expectedNick == null ? 540 : 720,
             ResizeMode = ResizeMode.NoResize,
             ShowInTaskbar = false,
-            Content = source
+            Content = new Grid { Children = { source, cover } }
         };
         var animator = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
         animator.Tick += (_, _) => source.Opacity = source.Opacity < 1 ? 1 : .998;
@@ -56,11 +64,14 @@ internal static class PlaybackProbe
                 var shot = store.Captures(play.Profile,play.Id).Single();
                 var bytes = store.Original(shot) ?? throw new Exception("no stored JPEG");
                 using var frame = OpenCvSharp.Cv2.ImDecode(bytes,OpenCvSharp.ImreadModes.Color);
+                if (animation != null && !LayoutFinder.FreestyleRevealed(frame, LayoutFinder.Find(frame)))
+                    throw new Exception("saved animation instead of final frame");
                 if (frame.Width < 900 || frame.Height < 500 || shot.Kind != "result" || review && !shot.Protected)
                     throw new Exception("bad capture evidence");
             }
             var handle = new WindowInteropHelper(field).Handle;
             var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var selectedSong = new TaskCompletionSource<Song>(TaskCreationOptions.RunContinuationsAsynchronously);
             int saves = 0, selected = 0, retries = 0;
             string last = "";
             using var loop = new MonitorLoop(() => db, () => pref, f =>
@@ -69,6 +80,7 @@ internal static class PlaybackProbe
                 last = f.Message;
                 if (f.Retrying > 0 && f.Retrying != ++retries) throw new Exception("retry order");
                 if (expectedNick != null && f.DetectedNick == expectedNick) done.TrySetResult();
+                if (f.Layout.Kind == Screen.Loading && f.SelectedSong != null) selectedSong.TrySetResult(f.SelectedSong);
                 if (f.Layout.Kind == Screen.Select) Interlocked.Increment(ref selected);
             }, p =>
             {
@@ -90,6 +102,27 @@ internal static class PlaybackProbe
             var monitor = Task.Run(() => loop.Run(cts.Token));
             try
             {
+                if (loading != null)
+                {
+                    var song = await selectedSong.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    Console.WriteLine($"LOADING {song.Name}");
+                    if (saves != 0) throw new Exception("loading created a play");
+                    source.Source = new BitmapImage(new Uri(Path.GetFullPath(animation ?? result)));
+                }
+                if (animation != null)
+                {
+                    await Task.Delay(2600);
+                    if (saves != 0) throw new Exception("premature capture");
+                    cover.Visibility = Visibility.Visible;
+                    for (int i = 0; i < 24; i++)
+                    {
+                        cover.Opacity = i % 2 == 0 ? .97 : 1;
+                        await Task.Delay(300);
+                    }
+                    if (saves != 0) throw new Exception("reward screen closed result");
+                    source.Source = new BitmapImage(new Uri(Path.GetFullPath(result)));
+                    cover.Visibility = Visibility.Collapsed;
+                }
                 await done.Task.WaitAsync(TimeSpan.FromSeconds(9));
                 if (conflictingImage != null)
                 {

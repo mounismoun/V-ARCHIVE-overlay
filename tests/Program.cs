@@ -22,7 +22,8 @@ internal static partial class Program
             Console.WriteLine(status);
             return status.Ready == status.Total ? 0 : 1;
         }
-        if (args[0] == "--playback") return PlaybackProbe.Run(args[1], args[2]);
+        if (args[0] == "--playback") return PlaybackProbe.Run(args[1], args[2],
+            animation: args.ElementAtOrDefault(3), loading: args.ElementAtOrDefault(4));
         if (args[0] == "--conflict-playback") return PlaybackProbe.Run(args[1], args[1], conflictingImage: args[2]);
         if (args[0] == "--open-playback") return PlaybackProbe.Run(args[1], args[2], true);
         if (args[0] == "--gear") return GearCases(args[1], args[2]);
@@ -53,6 +54,20 @@ internal static partial class Program
         if (args.FirstOrDefault() == "--window") return WindowProbe.Run(args.ElementAtOrDefault(1));
         using var engine = new Analyzer();
         var db = Catalog.Load();
+        if (args[0] == "--loading")
+        {
+            using var input = Cv2.ImRead(args[1]);
+            foreach (var h in new[] { 540,720,900,1080,1440,2160 })
+            {
+                using var img = input.Resize(new Size(h*16/9,h),0,0,InterpolationFlags.Area);
+                var selected = engine.ReadLoading(img, db);
+                Console.WriteLine($"{h}p {selected?.Name} {selected?.Composer}");
+                Check(LayoutFinder.Find(img).Kind == Screen.Other && selected?.Title == int.Parse(args[2]),"loading song");
+                img.Rectangle(new Rect(0,h*54/100,img.Width,h/20),Scalar.Black,-1);
+                Check(engine.ReadLoading(img,db) == null, "missing credits");
+            }
+            return 0;
+        }
         if (args[0] == "--lanes")
         {
             using var frame = Cv2.ImRead(args[1]);
@@ -168,6 +183,7 @@ internal static partial class Program
                     Cv2.Resize(src, box, box.Size(), 0, 0, InterpolationFlags.Area);
                 }
                 var result = engine.Read(mat, db, new());
+                if (engine.ReadLoading(mat, db) != null) throw new Exception($"unexpected loading card {count}");
                 var p = result.Result;
                 string actual = result.Layout.Kind.ToString();
                 if (p?.OpenMatch == true) actual += $"|{p.Name}|{p.Left?.Button}|{p.Left?.Pattern}|{p.Left?.Rate}|{p.Left?.Breaks}|{p.Left?.Mc}|{p.Right?.Button}|{p.Right?.Pattern}|{p.Right?.Rate}|{p.Right?.Breaks}|{p.Right?.Mc}";

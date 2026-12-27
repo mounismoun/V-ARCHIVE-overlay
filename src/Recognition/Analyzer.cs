@@ -125,6 +125,7 @@ internal sealed partial class Analyzer : IDisposable
             var raw = RawScore(rawBox, acc.Value);
             var breaks = RedNumber(breakBox);
             var (mc, badgeOk) = Badge(badge, breaks, acc.Value);
+            bool revealed = LayoutFinder.FreestyleRevealed(bgr, layout);
             var reasons = new List<string>();
             if (song.Song == null || !song.Certain) reasons.Add(song.Issue ?? "곡명");
             if (!buttonOk) reasons.Add("버튼");
@@ -133,7 +134,7 @@ internal sealed partial class Analyzer : IDisposable
             if (chart == null) reasons.Add("채보");
             else if (level != chart.Level) reasons.Add("레벨");
             if (acc.Value == null || !acc.Certain || raw == null || raw.Value / 100 != acc.Value) reasons.Add("정확도·원점수");
-            if (mc == null || !badgeOk) reasons.Add("콤보·BREAK");
+            if (mc == null || !badgeOk) reasons.Add(ReviewIssues.Combo(breaks, acc.Value));
             var play = new Play
             {
                 Profile = prefs.Profile,
@@ -147,10 +148,11 @@ internal sealed partial class Analyzer : IDisposable
                 Raw = raw,
                 Breaks = breaks,
                 Mc = mc,
-                Ended = true,
+                Ended = revealed,
                 Gear = layout.Gear,
-                Trusted = reasons.Count == 0,
-                Reason = reasons.Count == 0 ? "" : string.Join(", ", reasons) + " 확인 필요"
+                AwaitingReveal = !revealed,
+                Trusted = revealed && reasons.Count == 0,
+                Reason = ReviewIssues.Fields(revealed, reasons)
             };
             return new(layout, play, boxes, $"{song.Label} · {play.ChartLabel} · {Format.Rate(play.Rate)} · {raw} · {play.Combo}");
         }

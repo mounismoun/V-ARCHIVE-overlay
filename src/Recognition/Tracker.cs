@@ -7,6 +7,7 @@ internal sealed class Tracker
     Play? draft;
     string signature = "";
     int votes, missing;
+    int observedLane;
     bool committed;
     long first, lastValid, firstMissing;
     readonly JacketRetry retry = new();
@@ -51,7 +52,7 @@ internal sealed class Tracker
         var pending = draft;
         draft = null;
         if (!committed && pending is { HasReading: true })
-            return pending with { Trusted = false, Reason = pending.Conflict ? pending.SongCheck : pending.Battle ? pending.Reason : "표본 부족 · 최종 기록 확인" };
+            return pending with { Trusted = false, Reason = ReviewIssues.Describe(pending, pending.Reason) };
         return Active?.Pending("종료 결과 미확인");
     }
 
@@ -91,10 +92,29 @@ internal sealed class Tracker
             if (draft != null && Flush() is { } p) events.Add(p);
             retry.Reset(); votes = 0; signature = ""; committed = false;
         }
+        if (layout.Kind == Screen.Loading)
+        {
+            // A verified new loading card also marks a direct retry without song selection.
+            if (lastLayout.Kind is Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup) CloseResult();
+            lastLayout = layout;
+            missing = 0;
+            return events;
+        }
         if (layout.Kind is Screen.Other or Screen.Select)
         {
+            bool freestylePending = lastLayout.Kind == Screen.Freestyle;
+            if (freestylePending)
+            {
+                // An item award may hide the result indefinitely. Neither time nor
+                // a busy background proves that the player has left the result.
+                votes = 0; signature = "";
+                int lane = layout.Kind == Screen.Other ? layout.ObservedGear : 0;
+                if (lane != observedLane) { observedLane = lane; missing = 0; }
+                if (layout.Kind == Screen.Other && lane == 0) { missing = 0; return events; }
+            }
             if (missing++ == 0) firstMissing = ms;
-            if (missing >= 2 && (layout.Kind == Screen.Select || ms - firstMissing > 1150))
+            bool away = freestylePending ? missing >= 5 && ms - firstMissing > 5000 : ms - firstMissing > 1150;
+            if (missing >= 2 && (layout.Kind == Screen.Select || away))
             {
                 CloseResult();
                 lastLayout = layout;
@@ -167,11 +187,21 @@ internal sealed class Tracker
             ClearMatch();
         }
         if (committed) return events;
+        bool freestyle = layout.Kind == Screen.Freestyle && !manual;
+        if (freestyle && sample.AwaitingReveal)
+        {
+            // Keep a fallback for a quick skip. Never spend jacket retries on animation frames.
+            votes = 0; signature = "";
+            if (draft == null || draft.AwaitingReveal && Quality(sample) >= Quality(draft))
+                draft = sample with { Trusted = false, StableReadings = 0 };
+            return events;
+        }
         var checking = retry.Pending > 0;
         sample = retry.Observe(sample);
         Retrying = manual ? 0 : retry.Pending;
         if (checking || Retrying > 0) { votes = 0; signature = ""; }
-        if (!sample.Conflict && draft != null && (draft.Trusted && !sample.Trusted || draft.Rate != null && sample.Rate == null))
+        if (!sample.Conflict && draft != null && !draft.AwaitingReveal &&
+            (draft.Trusted && !sample.Trusted || draft.Rate != null && sample.Rate == null))
         {
             votes = 0; signature = "";
             if (!manual) return events;
@@ -185,7 +215,8 @@ internal sealed class Tracker
         if (votes > 0 && ms <= lastValid) return events;
         votes++; lastValid = ms;
         sample = sample with { StableReadings = votes };
-        draft = sample;
+        if (!freestyle || draft == null || draft.AwaitingReveal || sample.Conflict || draft.Conflict ||
+            Quality(sample) >= Quality(draft)) draft = sample;
         if (manual)
         {
             committed = true;
@@ -197,13 +228,21 @@ internal sealed class Tracker
             committed = true;
             events.Add(sample with { Trusted = false, Reason = sample.SongCheck });
         }
-        else if (votes >= 3 && ms - first >= 260 && (sample.Trusted || ms - first >= 1100))
+        // A missing badge may arrive well after the digits stop changing. Keep reading
+        // until we have a complete result or leave the screen, even after 1.1 s.
+        else if (votes >= ReviewIssues.Required && ms - first >= 260 && (sample.Trusted || !freestyle && ms - first >= 1100))
         {
             committed = true;
             events.Add(sample);
         }
         return events;
     }
+
+    static int Quality(Play p) =>
+        (p.Trusted ? 32 : 0) + (p.Raw != null && p.Raw / 100 == p.Rate ? 8 : 0) +
+        (p.Mc.HasValue ? 4 : 0) + (p.Breaks.HasValue ? 2 : 0) +
+        (p.Title.HasValue ? 2 : 0) + (p.Jacket?.Agrees == true ? 1 : 0) +
+        (p.Button != null && p.Pattern != null ? 1 : 0) + Math.Min(p.StableReadings, ReviewIssues.Required);
 
     internal static Play MergeRound(Play prior, Play next)
     {

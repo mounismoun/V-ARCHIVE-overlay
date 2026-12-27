@@ -161,7 +161,7 @@
         <Border Grid.Column="1" BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0" Padding="22,0,0,0">
          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="0,0,6,0">
-           <TextBlock Style="{StaticResource PanelTitle}" Text="어떤 곡을 플레이했나요?"/>
+           <TextBlock Style="{StaticResource PanelTitle}" Text="인식하지 못한 항목"/>
            <TextBlock Style="{StaticResource Hint}" Name="ReviewReason" Margin="0,9,0,12" TextWrapping="Wrap"/>
            <Grid>
             <TextBox Name="CorrectionSearch" TextChanged="FilterCorrection" ToolTip="곡명 또는 작곡가 검색" AutomationProperties.Name="검토할 곡 검색"/>
@@ -278,7 +278,7 @@
          <TextBlock Style="{StaticResource SettingName}" Text="게임 화면"/>
          <StackPanel>
           <DockPanel><CheckBox DockPanel.Dock="Right" Name="OverlaySwitch" Style="{StaticResource Switch}" Checked="SettingsChanged" Unchecked="SettingsChanged" AutomationProperties.Name="게임 오버레이"/><TextBlock FontWeight="SemiBold" Text="게임 오버레이"/></DockPanel>
-          <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,7" Text="기록 인식에 성공한 경우에만 게임 위에 표시합니다."/>
+          <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,7" TextWrapping="Wrap" Text="로딩 중에는 선택한 곡을, 플레이 후에는 인식한 결과를 표시합니다."/>
           <DockPanel>
            <Button Name="MoreSettings" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="ShowOptions" Content="상세 설정  ›"/>
            <TextBlock Text="위치 및 화면 보정"/>
@@ -337,13 +337,20 @@
        </StackPanel>
       </ScrollViewer>
      </Grid>
-     <Button Grid.Row="3" Name="ProfileLink" Style="{StaticResource Quiet}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OpenProfile" ToolTip="게임 닉네임 설정">
+     <DockPanel Grid.Row="3">
+     <Button DockPanel.Dock="Right" Name="ProfileLink" Style="{StaticResource Quiet}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OpenProfile" ToolTip="게임 닉네임 설정">
       <StackPanel Orientation="Horizontal">
        <TextBlock Text="DJMAX" Style="{StaticResource Hint}" FontSize="12" Margin="0,0,10,0"/>
        <TextBlock Name="PinnedIcon" Style="{StaticResource Icon}" Text="&#xE718;" FontSize="13" Margin="0,0,6,0"/>
        <TextBlock Name="PlayerName" FontWeight="SemiBold" MaxWidth="340"/>
       </StackPanel>
      </Button>
+     <DockPanel Name="SelectedTrack" Visibility="Collapsed" VerticalAlignment="Center" Margin="0,0,12,0">
+      <Image Name="TrackArt" Height="30" Width="30" Margin="0,0,10,0"/>
+      <TextBlock Style="{StaticResource Hint}" Text="선택한 곡" Margin="0,0,10,0" VerticalAlignment="Center"/>
+      <TextBlock Name="TrackName" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontWeight="SemiBold"/>
+     </DockPanel>
+     </DockPanel>
     </Grid>
    </Grid>
    <Grid Name="Setup" Background="{DynamicResource Bg}">

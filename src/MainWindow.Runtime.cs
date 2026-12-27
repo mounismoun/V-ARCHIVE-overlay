@@ -42,6 +42,9 @@ public partial class MainWindow
         Ui(() =>
         {
             lastFeed = f;
+            if (f.Layout.Kind == Recognition.Screen.Loading) result.Clear();
+            if (f.Width > 0 || f.Hwnd == 0)
+                ShowTrack(f.SelectedSong);
             result.Observe(f);
             if (f.Width == 0 && f.Message.Contains("연결할 수 없")) ProblemMessage(f.Message);
             else if (f.Width > 0 && Problem.Text.StartsWith("게임 화면")) ProblemMessage("");
@@ -50,8 +53,17 @@ public partial class MainWindow
                 Save(preferences.WithProfileName(nick));
                 ShowName();
             }
-            if (!result.Visible(Environment.TickCount64) && overlay.IsVisible) overlay.Hide();
+            DrawOverlay();
         });
+    }
+    internal void ShowTrack(Song? song)
+    {
+        if (Equals(SelectedTrack.Tag, song)) return;
+        SelectedTrack.Tag = song;
+        SelectedTrack.Visibility = ShowWhen(song != null);
+        TrackArt.Source = store.Jackets.Image(song?.Title);
+        TrackName.Text = song == null ? "" : $"{song.Name}    ·    {song.Composer}";
+        TrackName.ToolTip = TrackName.Text;
     }
     void OnSave(Play p)
     {
@@ -101,6 +113,14 @@ public partial class MainWindow
         var pref = preferences;
         var now = Environment.TickCount64;
         var feed = lastFeed;
+        if (pref.ShowOverlay && !editAccount && feed is { Layout.Kind: Recognition.Screen.Loading, SelectedSong: { } track, Width: > 0 } &&
+            feed.Hwnd != 0 && Desktop.GetForegroundWindow() == feed.Hwnd)
+        {
+            string loading = $"loading/{track.Title}";
+            if (hudKey != loading) { overlay.PopulateLoading(track); hudKey = loading; }
+            overlay.Place(Desktop.Client(feed.Hwnd),pref,Desktop.GetDpiForWindow(feed.Hwnd),feed.Layout);
+            return;
+        }
         if (!pref.ShowOverlay || !result.Visible(now) || result.Current == null || feed == null || feed.Width == 0 ||
             feed.Hwnd == 0 || Desktop.GetForegroundWindow() != feed.Hwnd || result.Current.Play.Profile != pref.Profile)
         {

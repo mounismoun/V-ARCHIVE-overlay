@@ -113,6 +113,7 @@ internal static partial class Program
         Check(end.Observe(battle, final with { Round = 2 }, 1400).Single() is { Round: 1, Trusted: false }, "preserve unresolved round");
         Check(end.Flush()?.Round == 2, "pending round");
         RoundChecks();
+        FreestyleChecks(sample);
         BattleChecks(db);
         StorageChecks(sample,db);
         MatchChecks(sample);

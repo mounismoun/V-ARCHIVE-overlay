@@ -2,25 +2,25 @@
  Title="VTrack HUD" Style="{StaticResource Shell}" Width="380" Height="184" Topmost="True" ShowActivated="False" Focusable="False" ShowInTaskbar="False"
  WindowStyle="None" AllowsTransparency="True" ResizeMode="NoResize" IsHitTestVisible="False" Background="Transparent">
  <Viewbox Stretch="Uniform">
-  <Border CornerRadius="9" Width="380" Height="184" BorderThickness="1" BorderBrush="#39393F" Background="#08080A" TextElement.Foreground="#FAFAFB">
+  <Border Name="Card" CornerRadius="9" Width="380" Height="184" BorderThickness="1" BorderBrush="#39393F" Background="#08080A" TextElement.Foreground="#FAFAFB">
    <Grid Margin="18,14">
-    <Grid.RowDefinitions><RowDefinition Height="63"/><RowDefinition Height="53"/><RowDefinition/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="63"/><RowDefinition Name="ScoreRow" Height="53"/><RowDefinition/></Grid.RowDefinitions>
     <DockPanel>
      <Border Width="60" Height="60" Background="#1C1C22" Margin="0,0,14,0"><Image Name="Cover"/></Border>
      <StackPanel VerticalAlignment="Center">
       <DockPanel Margin="0,0,0,6">
        <TextBlock Name="Remote" DockPanel.Dock="Right" FontWeight="SemiBold" Foreground="#ADB6FF" Margin="8,0,0,0"/>
-       <TextBlock Name="Song" FontWeight="Bold" FontSize="18"/>
+       <TextBlock Name="Song" FontWeight="Bold" FontSize="18" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
-      <TextBlock Name="Chart" Foreground="#C3C3CB" FontSize="13"/>
+      <TextBlock Name="Chart" Foreground="#C3C3CB" FontSize="13" TextTrimming="CharacterEllipsis"/>
      </StackPanel>
     </DockPanel>
-    <DockPanel Grid.Row="1">
+    <DockPanel Name="Scores" Grid.Row="1">
      <TextBlock Name="Rate" FontWeight="SemiBold" FontSize="27"/>
      <TextBlock Name="Delta" Margin="10,5,0,0" Foreground="#ADB6FF"/>
      <TextBlock Name="Combo" HorizontalAlignment="Right" FontSize="13"/>
     </DockPanel>
-    <Border Grid.Row="2" BorderBrush="#39393F" BorderThickness="0,1,0,0" Padding="0,7,0,0">
+    <Border Name="Summary" Grid.Row="2" BorderBrush="#39393F" BorderThickness="0,1,0,0" Padding="0,7,0,0">
      <DockPanel>
       <TextBlock Name="Info" Foreground="#B8B8C1" FontSize="13"/>
       <TextBlock Name="Player" HorizontalAlignment="Right" TextAlignment="Right" FontSize="13" Margin="12,0,0,0"/>

@@ -1,9 +1,11 @@
 using OpenCvSharp;
 namespace VTrack.Recognition;
 
-internal enum Screen { Other, Freestyle, Round, Select, OpenDuel, OpenGroup, MatchResult }
+internal enum Screen { Other, Freestyle, Round, Select, OpenDuel, OpenGroup, MatchResult, Loading }
 internal readonly record struct Layout(Screen Kind, Rect Frame, int Gear, int Edge = 0)
 {
+    // A pinned HUD position is not evidence that a new song has started.
+    public int ObservedGear { get; init; }
     public Rect Field(int x, int y, int w, int h, bool side = false)
     {
         double sx = Frame.Width / (Kind == Screen.Round ? 228d : 2560d);
@@ -14,7 +16,7 @@ internal readonly record struct Layout(Screen Kind, Rect Frame, int Gear, int Ed
         return new Rect(left, top, Math.Max(1, (int)Math.Round(sx * w)), Math.Max(1, (int)Math.Round(sy * h)));
     }
     public bool IsResult => Kind is Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup or Screen.MatchResult;
-    public string Label => Kind switch { Screen.Freestyle => "프리스타일 결과", Screen.Round => "래더 · VS", Screen.Select => "선곡", Screen.OpenDuel => "오픈 매치 · 2인", Screen.OpenGroup => "오픈 매치 · 다인", Screen.MatchResult => "래더 · VS 결과", _ => "결과 대기" };
+    public string Label => Kind switch { Screen.Freestyle => "프리스타일 결과", Screen.Round => "래더 · VS", Screen.Select => "선곡", Screen.Loading => "곡 로딩", Screen.OpenDuel => "오픈 매치 · 2인", Screen.OpenGroup => "오픈 매치 · 다인", Screen.MatchResult => "래더 · VS 결과", _ => "결과 대기" };
 }
 
 internal static class LayoutFinder
@@ -38,6 +40,23 @@ internal static class LayoutFinder
             }
         }
         return RoundOrPlay(img, gear);
+    }
+
+    // The central score appears before the controls, DJ POWER number and MC stamp.
+    // Check the actual bottom keycaps, not the always-visible DJ POWER label.
+    internal static bool FreestyleRevealed(Mat img, Layout r)
+    {
+        bool Key(int x, int width, int offset)
+        {
+            var rect = r.Field(x, 1371, width, 41);
+            rect.X += offset;
+            return White(img, rect) > .13 && HasEdges(img, rect);
+        }
+        bool Footer(int offset) => Key(2375, 62, offset) && Key(2134, 42, offset);
+        bool controls = Footer(0) || r.Edge != 0 && Footer(r.Edge);
+        var power = r.Field(1220, 1211, 160, 46);
+        bool digits = White(img, power) > .018 && HasEdges(img, power);
+        return controls || digits && HasEdges(img, r.Field(127, 382, 125, 100, true));
     }
 
     private static bool ScorePanel(Mat img, Layout r, int cx)
@@ -112,7 +131,8 @@ internal static class LayoutFinder
         using var red = new Mat();
         Cv2.InRange(small, new Scalar(18, 0, 150), new Scalar(136, 100, 255), red);
         Cv2.FindContours(red, out Point[][] bars, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
-        int g = gear != 0 ? gear : LocateGear(small);
+        int observedGear = LocateGear(small);
+        int g = gear != 0 ? gear : observedGear;
         if (img.Width > img.Height && SummaryBars(small).Any())
             return new Layout(Screen.MatchResult, new Rect(0, 0, img.Width, img.Height), 0);
         var headers = contours.Concat(bars).Select(c => Cv2.BoundingRect(c)).Where(r => r.Width > small.Height * .12 && r.Width < small.Height * .72
@@ -144,13 +164,16 @@ internal static class LayoutFinder
             foreach (var game in Frames(img))
             {
                 if (White(img, game.Field(95, 224, 85, 88, true)) <= .055 || White(img, game.Field(100, 34, 75, 94, true)) >= .08) continue;
+                // A colourful reward card is not a song list. Require the navigation keys too.
+                if (White(img, game.Field(103, 1350, 68, 48, true)) < .09 ||
+                    White(img, game.Field(318, 1350, 68, 48, true)) < .09) continue;
                 using var stripe = new Mat(img, game.Field(80, 217, 740, 86, true));
                 using var vivid = stripe.CvtColor(ColorConversionCodes.BGR2HSV);
                 using var mask = new Mat();
                 Cv2.InRange(vivid, new Scalar(0, 107, 122), new Scalar(180, 255, 255), mask);
                 if (Cv2.CountNonZero(mask) > stripe.Total() * .15) return game with { Kind = Screen.Select };
             }
-        return new Layout(Screen.Other, new Rect(0, 0, img.Width, img.Height), g);
+        return new Layout(Screen.Other, new Rect(0, 0, img.Width, img.Height), g) { ObservedGear = observedGear };
     }
     // The final scoreboard stacks wide ROUND banners over white song strips in the middle.
     internal static IEnumerable<Rect> SummaryBars(Mat img)

@@ -39,7 +39,7 @@ public partial class MainWindow
     {
         if (filling || Inbox.SelectedItem is not Row r) return;
         currentReview = r;
-        ReviewReason.Text = r.Play.Conflict ? $"곡명과 재킷이 일치하지 않습니다.\n{r.Play.SongCheck}" : r.Note;
+        ReviewReason.Text = ReviewIssues.Describe(r.Play, r.Note);
         reviewImages = Pictures(r.Play);
         proofIndex = 0;
         DisplayProof();
@@ -101,7 +101,9 @@ public partial class MainWindow
         bool enough = p.Rate.HasValue && p.Mc.HasValue && p.Ended && p.Judge != null &&
             (!p.Battle || p.Side > 0 && p.IdentitySeen && (p.OpenMatch || p.ResultsMatched)) && !(p.Mc == true && p.Breaks > 0) && (p.Rate != 10000 || p.Mc == true);
         ConfirmLocal.IsEnabled = enough && Choices.SelectedItem != null && ChartChoice.SelectedItem != null;
-        ReviewAdvice.Text = enough ? "수동 확인한 기록은 이 PC에만 저장됩니다." : "완주·본인·판정 또는 성적을 확인할 수 없어 캡처만 보관합니다.";
+        ReviewAdvice.Text = enough ? "곡과 채보를 선택하면 이 PC에만 저장됩니다." :
+            p.Mc == null && !p.Battle ? "콤보 여부가 확인되지 않아 곡을 선택해도 저장할 수 없습니다." :
+            "기록을 확정할 수 없어 캡처만 보관합니다.";
     }
     void SaveCorrection(object sender,RoutedEventArgs e)
     {
@@ -137,7 +139,7 @@ public partial class MainWindow
             var work = Task.Run(() => { using var analyzer = new Analyzer(); return Reprocess(analyzer,review.Play); });
             tasks.Add(work);
             bool found = await work;
-            Notify(found ? "원본을 다시 읽었습니다." : "확인 가능한 새 정보가 없습니다. 원본과 곡을 대조해 주세요.");
+            Notify(found ? "원본을 다시 읽었습니다." : "저장된 원본에서 추가로 확인할 수 있는 정보가 없습니다.");
             Reload();
         }
         catch (Exception ex) { Notify(Sync.SafeError(ex)); }

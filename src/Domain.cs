@@ -180,6 +180,7 @@ internal record Play
     public bool? PriorMc { get; init; }
     public bool RemoteBasis { get; init; }
     public int StableReadings { get; init; }
+    public bool AwaitingReveal { get; init; }
     public bool Reviewed { get; init; }
     public string? Preview { get; init; }
     [JsonIgnore] public bool Battle => OpenMatch || Round.HasValue || Left != null || Right != null;
@@ -192,7 +193,7 @@ internal record Play
             && (Title != null || Button != null || Left?.Button != null || Right?.Button != null ||
                 (Judge != null && Left?.Rate != null && Right?.Rate != null))
         : Rate != null && (Title != null || (Button != null && Pattern != null && Raw / 100 == Rate));
-    public bool CanAuto(Preferences cfg) => Profile == cfg.Profile && Profile > 0 && Trusted && !Conflict &&
+    public bool CanAuto(Preferences cfg) => Profile == cfg.Profile && Profile > 0 && Trusted && !Conflict && !AwaitingReveal &&
         Source == "live" && !Reviewed && Ended && Format.Judges.Contains(Judge) &&
         (!Battle || (Side is 1 or 2 && IdentitySeen && !string.IsNullOrWhiteSpace(Player) &&
             string.Equals(Player.Trim().Normalize(), cfg.GameNick.Trim().Normalize(), StringComparison.OrdinalIgnoreCase) &&

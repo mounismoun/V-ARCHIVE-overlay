@@ -163,9 +163,24 @@ internal static partial class Program
         Check(w.ConfirmLocal.IsEnabled,"review selection");
         Click(w.ConfirmLocal);
         Check(s.Counts(7) == (13,0,0) && fake.Posts == 0,"review correction remains local");
+        var incomplete = Example(553,6,"SC",9998,0,0) with
+        {
+            Trusted=false, Mc=null, StableReadings=1, Reason="원본 재판독 · 곡과 채보를 확인해 주세요."
+        };
+        s.Save(incomplete,db,true,false);
+        w.Reload();
+        Check(w.ReviewReason.Text.Contains("MAX COMBO") && w.ReviewReason.Text.Contains("1/3")
+            && !w.ConfirmLocal.IsEnabled, "legacy incomplete capture explains missing MC and readings");
         var overlay = new Overlay { Jackets = s.Jackets };
-        overlay.Populate(s.Get(samples[^1].Id)!,"PlayerOne");
+        var loading = db.Get(673)!;
+        w.ShowTrack(loading);
+        Check(w.SelectedTrack.IsVisible && w.TrackName.Text.Contains(loading.Name), "live selection in app");
+        w.ShowTrack(null);
+        overlay.PopulateLoading(loading);
         Open(overlay);
+        Check(overlay.Scores.Visibility == Visibility.Collapsed && overlay.Song.Text == loading.Name, "loading overlay has no scores");
+        overlay.Populate(s.Get(samples[^1].Id)!,"PlayerOne");
+        Check(overlay.Scores.Visibility == Visibility.Visible && overlay.Card.Height == 184, "return to result HUD");
         Render((FrameworkElement)overlay.Content,folder,"overlay");
         overlay.Close(); w.Close();
         w.Dispatcher.Invoke(() => { },DispatcherPriority.ApplicationIdle);

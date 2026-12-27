@@ -7,7 +7,8 @@ using Tracker = VTrack.Recognition.Tracker;
 namespace VTrack.Capture;
 
 internal sealed record Feed(IntPtr Hwnd, string Message, int Width = 0, int Height = 0, Layout Layout = default,
-    long TimeMs = 0, bool Settled = false, bool MissingRoundData = false, string? DetectedNick = null, int Retrying = 0);
+    long TimeMs = 0, bool Settled = false, bool MissingRoundData = false, string? DetectedNick = null, int Retrying = 0,
+    Song? SelectedSong = null);
 
 internal sealed class MonitorLoop : IDisposable
 {
@@ -172,6 +173,9 @@ internal sealed class MonitorLoop : IDisposable
     int revision = -1;
     IntPtr lastGame;
     long lastMenu = -1000;
+    long nextFreestyleScan;
+    Song? selectedSong;
+    long selectedAt;
     ImageProof? panel;
     string? lastValues;
     bool mayHaveVisibleResult = true;
@@ -189,6 +193,7 @@ internal sealed class MonitorLoop : IDisposable
         {
             if (tracker.Flush() is { } pending) save(pending);
             tracker = new(); reader.Reset(); panel = null; lastValues = null;
+            selectedSong = null;
             mayHaveVisibleResult = true; awayVotes = 0; awaySince = -1;
         }
         if (previous?.GameNick != cfg.GameNick || previous.Side != cfg.Side || previous.ReadProfile != cfg.ReadProfile)
@@ -207,6 +212,14 @@ internal sealed class MonitorLoop : IDisposable
         string? detected = null;
         var game = f.Image;
         var actions = new List<Play>();
+        if (layout.Kind == Screen.Other && analyzer.ReadLoading(game, songs()) is { } loaded)
+        {
+            selectedSong = loaded;
+            selectedAt = f.Ms;
+            layout = layout with { Kind = Screen.Loading, Gear = 0 };
+        }
+        else if (layout.IsResult || layout.Kind is Screen.Select or Screen.Round || f.Ms - selectedAt > 900000)
+            selectedSong = null;
         if (layout.Kind is Screen.Select or Screen.Other && f.Ms - lastMenu >= 400)
         {
             lastMenu = f.Ms;
@@ -214,9 +227,15 @@ internal sealed class MonitorLoop : IDisposable
             if (cfg.ReadProfile && reader.Due(f.Ms)) detected = reader.Observe(card,cfg.GameNick,f.Ms);
             string hint = analyzer.ReadMatchHint(game,tracker.CouldRematch);
             if (hint == "" && card != null) hint = "menu";
+            if (hint != "") selectedSong = null;
             actions.AddRange(tracker.Context(hint,f.Ms));
         }
         else if (layout.Kind is not (Screen.Select or Screen.Other)) reader.Reset();
+        // An incomplete result can stay on screen indefinitely. Keep watching for
+        // late evidence at a lower cost after the same failed read repeats.
+        if (layout.Kind == Screen.Freestyle && tracker.LastScreen == Screen.Freestyle &&
+            tracker.Samples >= 5 && !tracker.Settled && f.Ms < nextFreestyleScan) return;
+        nextFreestyleScan = layout.Kind == Screen.Freestyle ? f.Ms + 450 : 0;
         Analysis? scan = null;
         if (layout.Kind == Screen.Round && !tracker.Spectator ||
             layout.Kind == Screen.MatchResult && tracker.NeedSummary ||
@@ -253,7 +272,7 @@ internal sealed class MonitorLoop : IDisposable
         }
         if (layout.Kind != Screen.Round) { panel = null; lastValues = null; }
         foreach (var p in actions) save(p);
-        if (layout.IsResult)
+        if (layout.IsResult || tracker.LastScreen == Screen.Freestyle && layout.Kind == Screen.Other)
         {
             mayHaveVisibleResult = true; awayVotes = 0; awaySince = -1;
         }
@@ -262,14 +281,14 @@ internal sealed class MonitorLoop : IDisposable
             if (awaySince < 0) awaySince = f.Ms;
             bool confirmed = layout.Kind is Screen.Select or Screen.Round;
             // A resize, Alt+Tab, a dark fade or one failed OCR pass isn't another play.
-            if (++awayVotes >= 2 && (confirmed || f.Ms - awaySince > 5000 && LayoutFinder.HasEdges(game,layout.Frame)))
+            if (layout.Kind == Screen.Loading || ++awayVotes >= 2 && (confirmed || f.Ms - awaySince > 5000 && LayoutFinder.HasEdges(game,layout.Frame)))
             {
                 leaveResult?.Invoke(cfg.Profile);
                 mayHaveVisibleResult = false;
             }
         }
         update(new Feed(f.Game,layout.Label,game.Width,game.Height,layout,
-            (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,tracker.Settled,tracker.MissingRoundData,detected,tracker.Retrying));
+            (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,tracker.Settled,tracker.MissingRoundData,detected,tracker.Retrying,selectedSong));
     }
     public void Dispose() => analyzer.Dispose();
 }

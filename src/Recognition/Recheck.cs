@@ -24,12 +24,13 @@ internal static class Recheck
         if (p.Round != null && (p.Left?.Rate != read.Left?.Rate || p.Right?.Rate != read.Right?.Rate ||
             p.Left?.Breaks != read.Left?.Breaks || p.Right?.Breaks != read.Right?.Breaks ||
             p.Lead != read.Lead || p.Leader != read.Leader || read.Judge != null && p.Judge != read.Judge)) return null;
-        bool verified = p.Ended && p.Round == null && p.StableReadings >= 3 && read.Trusted && read.Jacket?.Agrees == true &&
+        bool verified = p.Ended && !p.AwaitingReveal && p.Round == null && p.StableReadings >= ReviewIssues.Required && read.Trusted && read.Jacket?.Agrees == true &&
             !p.Conflict && (p.Title == null || p.Title == read.Title) &&
             (!p.Battle || p.IdentitySeen && read.IdentitySeen && p.Player == read.Player);
-        var next = p with { Title = read.Title, Name = read.Name, Jacket = read.Jacket, Trusted = verified,
-            Reason = verified ? "" : "원본 재판독 · 곡과 채보를 확인해 주세요." };
         if (!verified && p.Conflict) return null;
-        return next;
+        var next = p with { Title = read.Title, Name = read.Name, Jacket = read.Jacket, Trusted = verified };
+        var reason = p.Battle ? p.Reason : read.Reason;
+        if (!p.Battle && read.Jacket?.Agrees != true) reason = (reason + "\n곡명과 재킷 일치 여부 확인 필요").Trim();
+        return next with { Reason = verified ? "" : ReviewIssues.Describe(next, reason) };
     }
 }
