@@ -53,6 +53,7 @@ public partial class MainWindow : Window
         SourceInitialized += (_,_) =>
         {
             handle = new WindowInteropHelper(this).Handle;
+            if (!test) HwndSource.FromHwnd(handle)?.AddHook(ShortcutHook);
             Desktop.DarkTitle(handle,store.Dark);
         };
         var work = SystemParameters.WorkArea;
@@ -60,7 +61,7 @@ public partial class MainWindow : Window
         Height = Math.Min(Height,work.Height);
         PreviewKeyDown += Keys;
         Closing += ClosingWindow;
-        hudTimer.Tick += (_,_) => DrawOverlay();
+        hudTimer.Tick += (_,_) => { UpdateShortcut(); DrawOverlay(); };
         toastTimer.Tick += (_,_) => { Toast.Visibility = Visibility.Collapsed; toastTimer.Stop(); };
         refreshTimer.Tick += (_,_) => { if (page < 2 && periods[page] > 0) FilterPage(); };
         InitSettings();
@@ -119,6 +120,7 @@ public partial class MainWindow : Window
     }
     void Keys(object sender,KeyEventArgs e)
     {
+        if (editingKey) { CaptureShortcut(e); return; }
         if (Viewer.IsVisible)
         {
             if (e.Key == Key.Escape) CloseViewer(sender,e);
@@ -340,9 +342,11 @@ public partial class MainWindow : Window
         args.Cancel = true;
         if (closing) return;
         closing = true;
+        ReleaseShortcut();
         hudTimer.Stop(); refreshTimer.Stop(); toastTimer.Stop();
         overlay.Close();
         lifetime.Cancel();
+        if (sendingSelection != null) tasks.Add(sendingSelection);
         try { await Task.WhenAll(tasks.ToArray()); }
         catch (OperationCanceledException) { }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }

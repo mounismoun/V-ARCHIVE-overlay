@@ -3,11 +3,11 @@ using VTrack.Storage;
 
 namespace VTrack.Recognition;
 
-// Re-read only a DB-linked original. A single image cannot establish identity, end
-// of a round, or a score that was never observed consistently during live capture.
+// Re-read only a DB-linked original. One fully verified Freestyle frame may
+// qualify on explicit retry, never as a substitute for online identity or round evidence.
 internal static class Recheck
 {
-    internal static Play? Read(Store store,Catalog catalog,Preferences cfg,Play p,Analyzer analyzer)
+    internal static Play? Read(Store store,Catalog catalog,Preferences cfg,Play p,Analyzer analyzer,bool explicitRetry = false)
     {
         if (p.Profile != cfg.Profile || p.Source != "live" || p.Reviewed ||
             store.Get(p.Id)?.Status != States.Review) return null;
@@ -24,7 +24,9 @@ internal static class Recheck
         if (p.Round != null && (p.Left?.Rate != read.Left?.Rate || p.Right?.Rate != read.Right?.Rate ||
             p.Left?.Breaks != read.Left?.Breaks || p.Right?.Breaks != read.Right?.Breaks ||
             p.Lead != read.Lead || p.Leader != read.Leader || read.Judge != null && p.Judge != read.Judge)) return null;
-        bool verified = p.Ended && !p.AwaitingReveal && p.Round == null && p.StableReadings >= ReviewIssues.Required && read.Trusted && read.Jacket?.Agrees == true &&
+        bool enough = p.StableReadings >= ReviewIssues.Required ||
+            explicitRetry && p.StableReadings >= 1 && p.Title == read.Title && Tracker.VerifiedFrame(read);
+        bool verified = p.Ended && !p.AwaitingReveal && p.Round == null && enough && read.Trusted && read.Jacket?.Agrees == true &&
             !p.Conflict && (p.Title == null || p.Title == read.Title) &&
             (!p.Battle || p.IdentitySeen && read.IdentitySeen && p.Player == read.Player);
         if (!verified && p.Conflict) return null;

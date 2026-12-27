@@ -8,7 +8,7 @@ namespace VTrack.Capture;
 
 internal sealed record Feed(IntPtr Hwnd, string Message, int Width = 0, int Height = 0, Layout Layout = default,
     long TimeMs = 0, bool Settled = false, bool MissingRoundData = false, string? DetectedNick = null, int Retrying = 0,
-    Song? SelectedSong = null);
+    Song? SelectedSong = null, string? Failure = null);
 
 internal sealed class MonitorLoop : IDisposable
 {
@@ -33,9 +33,60 @@ internal sealed class MonitorLoop : IDisposable
         image.Freeze();
         return image;
     }
-    sealed record Frame(IntPtr Game, Preferences Config, Mat Image, Layout Layout, long Ms, int Generation) : IDisposable
+    sealed record Frame(IntPtr Game, Preferences Config, Mat Image, Layout Layout, long Ms, int Generation, long CapturedAt) : IDisposable
     {
         public void Dispose() => Image.Dispose();
+    }
+    sealed class Request(IntPtr game, int profile, Screen screen)
+    {
+        public readonly IntPtr Game = game;
+        public readonly int Profile = profile;
+        public readonly Screen Screen = screen;
+        public readonly long Start = Environment.TickCount64;
+        public readonly TaskCompletionSource<SelectionScore> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public SelectionScore? First;
+    }
+    Request? request;
+    public async Task<SelectionScore> ScanSelection(IntPtr game, int profile, CancellationToken ct, Screen screen = Screen.Select)
+    {
+        var scan = new Request(game,profile,screen);
+        if (Interlocked.CompareExchange(ref request,scan,null) != null)
+            throw new InvalidDataException("이미 화면 기록을 읽고 있습니다.");
+        try { return await scan.Done.Task.WaitAsync(TimeSpan.FromSeconds(4),ct); }
+        catch (TimeoutException) { throw new InvalidDataException("화면을 제때 캡처하지 못했습니다. 게임 창을 활성화하고 창 모드 또는 보더리스를 확인해 주세요."); }
+        finally { Interlocked.CompareExchange(ref request,null,scan); }
+    }
+    bool CheckSelection(Frame f)
+    {
+        var scan = Volatile.Read(ref request);
+        if (scan == null || scan.Done.Task.IsCompleted || f.CapturedAt < scan.Start) return false;
+        try
+        {
+            if (f.Game != scan.Game || foreground() != scan.Game || f.Config.Profile != scan.Profile || settings().Profile != scan.Profile)
+                throw new InvalidDataException("게임 창 또는 계정이 바뀌어 전송을 취소했습니다.");
+            var db = songs();
+            Play? result = null;
+            SelectionScore read;
+            if (scan.Screen is Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup)
+            {
+                if (f.Layout.Kind != scan.Screen || f.Config.GameNick != settings().GameNick)
+                    throw new InvalidDataException("결과 화면 또는 게임 닉네임이 바뀌어 전송을 취소했습니다.");
+                result = analyzer.Read(f.Image,db,f.Config,f.Layout).Result ??
+                    throw new InvalidDataException("결과 패널을 읽지 못했습니다. 점수와 판정 상세를 확인해 주세요.");
+                read = SelectionScore.FromResult(result,f.Config,db);
+            }
+            else read = analyzer.ReadSelection(f.Image,f.Layout,db,scan.Profile);
+            if (scan.First == null && (result == null || !Tracker.VerifiedFrame(result)))
+            {
+                scan.First = read;
+                return result != null;
+            }
+            if (scan.First != null && scan.First != read) throw new InvalidDataException("두 화면의 곡·채보 또는 성적이 다릅니다. 곡과 난이도를 고정한 뒤 다시 눌러 주세요.");
+            if (Volatile.Read(ref request) == scan)
+                scan.Done.TrySetResult(result == null ? read : tracker.ClaimResult(f.Layout,result,read));
+        }
+        catch (Exception e) { scan.Done.TrySetException(e); }
+        return false;
     }
     public async Task Run(CancellationToken ct)
     {
@@ -51,6 +102,7 @@ internal sealed class MonitorLoop : IDisposable
             {
                 using (f)
                 {
+                    if (CheckSelection(f)) continue;
                     if (f.Game == 0)
                     {
                         if (tracker.Flush() is { } unfinished) save(unfinished);
@@ -62,7 +114,8 @@ internal sealed class MonitorLoop : IDisposable
                     catch (Exception e) when (e is OpenCVException or InvalidDataException or ArgumentException or OverflowException or
                         Microsoft.ML.OnnxRuntime.OnnxRuntimeException or System.Runtime.InteropServices.COMException)
                     {
-                        update(new Feed(f.Game,"화면 일부를 읽지 못했습니다. 다음 화면에서 다시 확인합니다."));
+                        string message = $"게임 화면({f.Image.Width}×{f.Image.Height})을 읽지 못했습니다. 창이 잘리지 않았는지 확인하고 창 모드 또는 보더리스로 전환해 주세요.";
+                        update(new Feed(f.Game,message,Failure:message));
                     }
                 }
             }
@@ -91,7 +144,7 @@ internal sealed class MonitorLoop : IDisposable
         {
             if (state == label) return;
             state = label;
-            update(new Feed(game,label));
+            update(new Feed(game,label,Failure: label.Contains("연결할 수 없습니다") ? label : null));
         }
         try
         {
@@ -108,7 +161,7 @@ internal sealed class MonitorLoop : IDisposable
                     {
                         if (hadWindow)
                         {
-                            writer.TryWrite(new(0,settings(),new Mat(),default,clock.ElapsedMilliseconds,generation));
+                            writer.TryWrite(new(0,settings(),new Mat(),default,clock.ElapsedMilliseconds,generation,Environment.TickCount64));
                             hadWindow = false;
                         }
                         Pause("DJMAX 대기"); delay = 1300; continue;
@@ -124,6 +177,7 @@ internal sealed class MonitorLoop : IDisposable
                         lastFrame = clock.ElapsedMilliseconds; revision = -1;
                     }
                     var cfg = settings();
+                    long capturedAt = Environment.TickCount64;
                     Mat? image = capture.Next();
                     long now = clock.ElapsedMilliseconds;
                     if (image == null)
@@ -149,7 +203,7 @@ internal sealed class MonitorLoop : IDisposable
                             Screen.MatchResult => 105, Screen.Round => 164,
                             Screen.Other or Screen.Select => 310, _ => 165
                         };
-                        writer.TryWrite(new(game,cfg,image,layout,now,generation));
+                        writer.TryWrite(new(game,cfg,image,layout,now,generation,capturedAt));
                         image = null; // ownership passed to the bounded queue
                     }
                     finally { image?.Dispose(); }
@@ -176,6 +230,8 @@ internal sealed class MonitorLoop : IDisposable
     long nextFreestyleScan;
     Song? selectedSong;
     long selectedAt;
+    long unreadSince = -1;
+    bool warned;
     ImageProof? panel;
     string? lastValues;
     bool mayHaveVisibleResult = true;
@@ -191,6 +247,7 @@ internal sealed class MonitorLoop : IDisposable
         var cfg = f.Config;
         if (previous?.Profile != cfg.Profile || lastGame != f.Game)
         {
+            unreadSince = -1; warned = false;
             if (tracker.Flush() is { } pending) save(pending);
             tracker = new(); reader.Reset(); panel = null; lastValues = null;
             selectedSong = null;
@@ -287,8 +344,28 @@ internal sealed class MonitorLoop : IDisposable
                 mayHaveVisibleResult = false;
             }
         }
+        string? failure = null;
+        if (layout.Kind == Screen.Freestyle && !tracker.Settled)
+        {
+            if (unreadSince < 0) unreadSince = f.Ms;
+            if (!warned && f.Ms - unreadSince > 2300)
+            {
+                warned = true;
+                failure = scan?.Result is { Trusted: false } incomplete ?
+                    incomplete.AwaitingReveal ? "결과 연출 완료를 기다리고 있습니다. 아이템 창을 닫고 점수와 하단 안내가 보이게 해 주세요." :
+                        ReviewIssues.Explain(incomplete) :
+                    $"결과 수치를 반복해서 읽지 못했습니다({game.Width}×{game.Height}). 화면 잘림이나 가림을 확인해 주세요.";
+            }
+        }
+        else if (layout.Kind != Screen.Other)
+        {
+            if (unreadSince >= 0 && !warned && layout.Kind == Screen.Select && tracker.Current == null &&
+                actions.Count == 0 && !tracker.Settled)
+                failure = "결과 화면이 사라지기 전에 곡명과 성적을 읽지 못했습니다. 다음에는 결과 연출이 끝나고 하단 확인 버튼이 보일 때까지 기다려 주세요.";
+            unreadSince = -1; warned = false;
+        }
         update(new Feed(f.Game,layout.Label,game.Width,game.Height,layout,
-            (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,tracker.Settled,tracker.MissingRoundData,detected,tracker.Retrying,selectedSong));
+            (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,tracker.Settled,tracker.MissingRoundData,detected,tracker.Retrying,selectedSong,failure));
     }
     public void Dispose() => analyzer.Dispose();
 }

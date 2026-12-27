@@ -15,7 +15,7 @@ namespace VTrack.Tests;
 internal static class PlaybackProbe
 {
     public static int Run(string result, string select, bool open = false, string? expectedNick = null, string? conflictingImage = null,
-        string? animation = null, string? loading = null)
+        string? animation = null, string? loading = null, string? selectionJackets = null, bool resultShortcut = false)
     {
         var app = new App { TestHost = true }; app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var source = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(loading ?? animation ?? result))) };
@@ -33,8 +33,8 @@ internal static class PlaybackProbe
             ShowActivated = false,
             Left = SystemParameters.WorkArea.Left + 20,
             Top = SystemParameters.WorkArea.Top + 25,
-            Width = expectedNick == null ? 960 : 1280,
-            Height = expectedNick == null ? 540 : 720,
+            Width = expectedNick == null && selectionJackets == null ? 960 : 1280,
+            Height = expectedNick == null && selectionJackets == null ? 540 : 720,
             ResizeMode = ResizeMode.NoResize,
             ShowInTaskbar = false,
             Content = new Grid { Children = { source, cover } }
@@ -46,6 +46,19 @@ internal static class PlaybackProbe
         var folder = Path.Combine(".test", "playback-" + Guid.NewGuid().ToString("N"));
         using var store = new Store(folder);
         var db = store.Songs();
+        if (selectionJackets != null)
+        {
+            var cache = new JacketCache(selectionJackets);
+            db = new Catalog(db.Songs,cache);
+            cache.Load(db,null,null,default).GetAwaiter().GetResult();
+        }
+        if (resultShortcut)
+        {
+            using var image = OpenCvSharp.Cv2.ImRead(result);
+            using var ocr = new Analyzer();
+            var match = ocr.Read(image,db,pref).Result!;
+            pref = pref with { UserNo=7, GameNick=match.Left?.Nick ?? "" };
+        }
         if (conflictingImage != null)
         {
             var root = Directory.CreateDirectory(Path.Combine(folder, "Jackets"));
@@ -71,6 +84,7 @@ internal static class PlaybackProbe
             }
             var handle = new WindowInteropHelper(field).Handle;
             var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var onResult = new TaskCompletionSource<Screen>(TaskCreationOptions.RunContinuationsAsynchronously);
             var selectedSong = new TaskCompletionSource<Song>(TaskCreationOptions.RunContinuationsAsynchronously);
             int saves = 0, selected = 0, retries = 0;
             string last = "";
@@ -82,8 +96,15 @@ internal static class PlaybackProbe
                 if (expectedNick != null && f.DetectedNick == expectedNick) done.TrySetResult();
                 if (f.Layout.Kind == Screen.Loading && f.SelectedSong != null) selectedSong.TrySetResult(f.SelectedSong);
                 if (f.Layout.Kind == Screen.Select) Interlocked.Increment(ref selected);
+                if (f.Layout.IsResult) onResult.TrySetResult(f.Layout.Kind);
             }, p =>
             {
+                if (resultShortcut)
+                {
+                    if (!p.Trusted) throw new Exception("unexpected review: " + p.Reason);
+                    Interlocked.Increment(ref saves);
+                    return;
+                }
                 if (conflictingImage != null)
                 {
                     if (!p.Conflict || p.Trusted || retries != 5) throw new Exception("unexpected conflict result");
@@ -102,6 +123,27 @@ internal static class PlaybackProbe
             var monitor = Task.Run(() => loop.Run(cts.Token));
             try
             {
+                if (resultShortcut)
+                {
+                    var screen = await onResult.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    var read = await loop.ScanSelection(handle,7,cts.Token,screen);
+                    var again = await loop.ScanSelection(handle,7,cts.Token,screen);
+                    if (read.ResultId == null || again != read || saves != (read.Automatic ? 1 : 0))
+                        throw new Exception("shortcut duplication");
+                    Console.WriteLine($"PASS {screen} {read.Detail} · automatic saves {saves}, repeat suppressed");
+                    exit = 0;
+                    return;
+                }
+                if (selectionJackets != null)
+                {
+                    for (int i=0; i<45 && selected==0; i++) await Task.Delay(100);
+                    if (selected == 0) throw new Exception("no selection");
+                    var score = await loop.ScanSelection(handle,0,cts.Token);
+                    if (saves != 0 || store.Counts(0) != (0,0,0)) throw new Exception("selection created play");
+                    Console.WriteLine($"PASS WGC two samples {score.Detail} · {score.Raw} · no plays");
+                    exit = 0;
+                    return;
+                }
                 if (loading != null)
                 {
                     var song = await selectedSong.Task.WaitAsync(TimeSpan.FromSeconds(5));

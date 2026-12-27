@@ -119,6 +119,8 @@ internal record Preferences
     public int Side { get; init; }
     public bool AvoidGear { get; init; }
     public bool ShowOverlay { get; init; } = true;
+    public int SelectionKey { get; init; } = 0x2D; // VK_INSERT
+    public int SelectionModifiers { get; init; }
     public int Corner { get; init; } = 1;
     public int Scale { get; init; } = 100;
     public int Opacity { get; init; } = 92;

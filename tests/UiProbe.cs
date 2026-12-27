@@ -85,6 +85,18 @@ internal static partial class Program
         w.Reload();
         Check(w.HistoryList.Items.Count == 12 && w.PlayCount.Text == "12","history count");
         w.SettingsTab.IsChecked = true;
+        Check(w.ShortcutButton.Content.ToString()=="Insert","default selection shortcut");
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(w).Handle;
+        Check(Desktop.RegisterSelection(hwnd,0,0x2D),"register Insert on desktop");
+        Desktop.ReleaseSelection(hwnd);
+        Console.WriteLine("PASS Insert registration");
+        Click(w.ShortcutButton);
+        w.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(w)!,0,System.Windows.Input.Key.F6)
+            { RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent });
+        Check(s.Settings.SelectionKey == 0x75 && w.ShortcutButton.Content.ToString()=="F6","change shortcut");
+        Click(w.ShortcutReset);
+        Check(s.Settings.SelectionKey == 0x2D && w.ShortcutButton.Content.ToString()=="Insert","reset shortcut");
         w.PinSwitch.IsChecked = true; w.PinInput.Text = "PlayerOne";
         var apply = Find<Button>(w.PinBox).First();
         Click(apply);
@@ -179,6 +191,11 @@ internal static partial class Program
         overlay.PopulateLoading(loading);
         Open(overlay);
         Check(overlay.Scores.Visibility == Visibility.Collapsed && overlay.Song.Text == loading.Name, "loading overlay has no scores");
+        overlay.PopulateMessage("선곡 기록 전송 실패","현재 960×540에서는 선곡 기록의 작은 숫자를 검증할 수 없습니다. 1280×720 이상으로 변경해 주세요.");
+        Check(overlay.MessagePanel.IsVisible && !overlay.RecordPanel.IsVisible,"diagnostic HUD");
+        overlay.Height = overlay.Card.Height;
+        Render((FrameworkElement)overlay.Content,folder,"diagnostic");
+        overlay.Height = 184;
         overlay.Populate(s.Get(samples[^1].Id)!,"PlayerOne");
         Check(overlay.Scores.Visibility == Visibility.Visible && overlay.Card.Height == 184, "return to result HUD");
         Render((FrameworkElement)overlay.Content,folder,"overlay");

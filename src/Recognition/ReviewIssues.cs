@@ -3,6 +3,24 @@ namespace VTrack.Recognition;
 internal static class ReviewIssues
 {
     public const int Required = 3;
+    public static string Explain(Play p)
+    {
+        if (p.AwaitingReveal)
+            return "리절트 연출 완료를 확인하지 못했습니다. 아이템 창이 있으면 닫고 하단 조작 안내와 점수가 모두 나올 때까지 기다려 주세요.";
+        if (p.Conflict) return $"{p.SongCheck}\n곡 이동이 끝난 뒤 확인하거나 설정에서 곡 DB·재킷을 갱신해 주세요.";
+        if (p.Battle) return p.Reason + "\n검토함에서 본인 위치와 판정, 결과 화면을 확인해 주세요.";
+        if (p.Mc == null)
+            return p.Breaks == 0 ? Combo(p.Breaks,p.Rate) + " 확인 실패. BREAK 0만으로 맥스 콤보를 확정할 수 없습니다. 배지가 보일 때까지 기다려 주세요." :
+                "BREAK 횟수와 콤보 표시를 대조하지 못했습니다. 붉은 BREAK 숫자와 콤보 배지 영역이 가려졌는지 확인해 주세요.";
+        if (p.Reason.Contains("정확도") || p.Raw == null || p.Raw/100 != p.Rate)
+            return "정확도와 원점수를 대조하지 못했습니다. 숫자 연출이 끝나고 SCORE와 %가 가리지 않게 해 주세요.";
+        if (p.Reason.Contains("곡명") || p.Reason.Contains("채보") || p.Reason.Contains("레벨") ||
+            p.Reason.Contains("난이도") || p.Reason.Contains("버튼"))
+            return p.Reason + "\n상단 곡 정보가 가려졌는지 확인하고 곡 DB·재킷을 갱신해 주세요.";
+        if (p.StableReadings < Required)
+            return $"동일한 결과가 {p.StableReadings}/{Required}회 확인됐습니다. 재킷과 성적을 한 화면에서 검증할 수 없어 추가로 확인해야 합니다. 결과 화면을 잠시 유지해 주세요.";
+        return Describe(p,p.Reason);
+    }
     public static string Combo(int? breaks, int? rate) => breaks switch
     {
         null => "BREAK 횟수",

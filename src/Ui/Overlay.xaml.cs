@@ -22,9 +22,24 @@ public partial class Overlay : Window
 
     void SetLoading(bool loading)
     {
+        RecordPanel.Visibility = Visibility.Visible;
+        MessagePanel.Visibility = Visibility.Collapsed;
         Card.Height = loading ? 94 : 184;
         ScoreRow.Height = new GridLength(loading ? 0 : 53);
         Scores.Visibility = Summary.Visibility = loading ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal void PopulateMessage(string title, string body)
+    {
+        allowed = true;
+        shown = null;
+        corner = null;
+        RecordPanel.Visibility = Visibility.Collapsed;
+        MessagePanel.Visibility = Visibility.Visible;
+        MessageTitle.Text = title;
+        MessageBody.Text = body;
+        MessagePanel.Measure(new Size(378, double.PositiveInfinity));
+        Card.Height = Math.Clamp(MessagePanel.DesiredSize.Height + 6, 108, 198);
     }
 
     internal void PopulateLoading(Song track)

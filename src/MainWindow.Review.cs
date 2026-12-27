@@ -121,11 +121,11 @@ public partial class MainWindow
         if (currentReview == null || !Confirm("이 항목을 검토함에서 제외할까요? 캡처는 보관 용량이 허용하는 동안 남습니다.")) return;
         store.Exclude(currentReview.Play.Id,preferences.Profile); Reload();
     }
-    bool Reprocess(Analyzer ocr,Play p)
+    bool Reprocess(Analyzer ocr,Play p,bool explicitRetry = false)
     {
         var cfg = preferences;
         var db = catalog;
-        var read = Recheck.Read(store,db,cfg,p,ocr);
+        var read = Recheck.Read(store,db,cfg,p,ocr,explicitRetry);
         if (read == null || read.Profile != preferences.Profile || lifetime.IsCancellationRequested) return false;
         bool allow = read.Complete(db) && read.CanAuto(cfg);
         return store.Save(read,db,!allow,allow,true) != null;
@@ -136,10 +136,11 @@ public partial class MainWindow
         RetryScan.IsEnabled = false;
         try
         {
-            var work = Task.Run(() => { using var analyzer = new Analyzer(); return Reprocess(analyzer,review.Play); });
+            var work = Task.Run(() => { using var analyzer = new Analyzer(); return Reprocess(analyzer,review.Play,true); });
             tasks.Add(work);
             bool found = await work;
-            Notify(found ? "원본을 다시 읽었습니다." : "저장된 원본에서 추가로 확인할 수 있는 정보가 없습니다.");
+            Notify(found && store.Get(review.Play.Id)?.Status != States.Review ? "원본 검증 완료 · V-ARCHIVE 등록을 요청했습니다." :
+                found ? "원본을 다시 읽었습니다." : "저장된 원본에서 추가로 확인할 수 있는 정보가 없습니다.");
             Reload();
         }
         catch (Exception ex) { Notify(Sync.SafeError(ex)); }

@@ -42,6 +42,8 @@ public partial class MainWindow
         Ui(() =>
         {
             lastFeed = f;
+            if (f.Layout.Kind is Recognition.Screen.Loading or Recognition.Screen.Round || f.Hwnd == 0) notice = null;
+            if (f.Failure != null) ShowNotice("화면 인식 확인 필요",f.Failure);
             if (f.Layout.Kind == Recognition.Screen.Loading) result.Clear();
             if (f.Width > 0 || f.Hwnd == 0)
                 ShowTrack(f.SelectedSong);
@@ -82,7 +84,12 @@ public partial class MainWindow
             {
                 if (preferences.Profile != row.Play.Profile) return;
                 if (cfg.ShowOverlay && preferences.ShowOverlay && !editAccount)
+                {
+                    notice = null;
                     result.Saved(row,Environment.TickCount64,preferences.OverlaySeconds);
+                    if (row.Status == States.Review && !row.Play.Late)
+                        ShowNotice("기록 인식 실패 · 검토함",Recognition.ReviewIssues.Explain(row.Play));
+                }
                 if (warning != null) ProblemMessage(warning);
                 RefreshPlay(row.Play.Id); DrawOverlay();
             });
@@ -113,6 +120,14 @@ public partial class MainWindow
         var pref = preferences;
         var now = Environment.TickCount64;
         var feed = lastFeed;
+        if (pref.ShowOverlay && !editAccount && notice is { } msg && msg.Profile == pref.Profile && msg.Until > now &&
+            feed != null && feed.Hwnd != 0 && Desktop.GetForegroundWindow() == feed.Hwnd)
+        {
+            string key = $"message/{msg.Until}/{msg.Title}";
+            if (hudKey != key) { overlay.PopulateMessage(msg.Title,msg.Text); hudKey = key; }
+            overlay.Place(Desktop.Client(feed.Hwnd),pref,Desktop.GetDpiForWindow(feed.Hwnd),default);
+            return;
+        }
         if (pref.ShowOverlay && !editAccount && feed is { Layout.Kind: Recognition.Screen.Loading, SelectedSong: { } track, Width: > 0 } &&
             feed.Hwnd != 0 && Desktop.GetForegroundWindow() == feed.Hwnd)
         {

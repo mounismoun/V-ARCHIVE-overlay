@@ -1,4 +1,5 @@
 using VTrack.Storage;
+using VTrack.Recognition;
 
 namespace VTrack.Archive;
 
@@ -62,6 +63,47 @@ internal sealed class Sync(Store store, Api api, Vault vault)
             }
         }
         return new(nick,failed.ToArray(),error);
+    }
+
+    // Manual bests have no play ID, screenshot, queue entry or automatic retry.
+    public async Task<bool> SendSelection(SelectionScore score, Preferences config, Catalog db, CancellationToken ct)
+    {
+        int profile = config.Profile;
+        if (profile <= 0 || score.Profile != profile || store.Settings.Profile != profile ||
+            store.NeedsKey(profile) || vault.Load(profile) is not string key)
+            throw new InvalidDataException("계정이 바뀌었거나 인증이 필요합니다. 설정에서 V-ARCHIVE 연결을 확인해 주세요.");
+        if (pauseUntil > DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+            throw new InvalidDataException("V-ARCHIVE 요청 제한 중입니다. 잠시 뒤 다시 시도해 주세요.");
+        if (score.Automatic) throw new InvalidDataException("이미 자동 등록으로 처리한 결과입니다.");
+        if (score.Raw is <= 0 or > 1000000 || score.Rate <= 0 || score.Raw/100 != score.Rate ||
+            db.Get(score.Song.Title)?.Name != score.Song.Name)
+            throw new InvalidDataException("곡 정보 또는 점수와 정확도가 일치하지 않아 전송하지 않았습니다.");
+        var payload = ScoreRequest.From(new Play { Source = "selection", Title = score.Song.Title, Button = score.Button,
+            Pattern = score.Pattern, Rate = score.Rate, Mc = score.Mc, Judge = "NM", Ended = true }, db);
+        bool sending = false;
+        try
+        {
+            var before = await api.Get(config.Nick,score.Button,ct,profile,score.Song.Title);
+            store.Merge(before,score.Song.Title);
+            ct.ThrowIfCancellationRequested();
+            if (store.Settings.Profile != profile) throw new InvalidDataException("연결 계정이 변경돼 전송을 취소했습니다.");
+            sending = true;
+            var response = await api.Post(profile,key,payload,ct);
+            sending = false;
+            if (response.Update != true) return false;
+            var accepted = new RemoteRecord(score.Song.Title,score.Pattern,payload.Score,score.Mc,null);
+            store.Merge(new RemoteSet(true,profile,before.Nickname,score.Button,1,[accepted]),score.Song.Title,incremental:true);
+            return true;
+        }
+        catch (ApiFailure e) when (e.Status == 429)
+        {
+            pauseUntil = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + Math.Max(15,e.Delay);
+            throw;
+        }
+        catch (Exception e) when (sending && e is HttpRequestException or OperationCanceledException or ApiFailure { Status: 0 or >= 500 })
+        {
+            throw new InvalidDataException("등록 응답이 없습니다. 자동 재전송하지 않으니 V-ARCHIVE에서 반영 여부를 확인해 주세요.",e);
+        }
     }
 
     public async Task<bool> ProcessOne(Preferences config, Catalog db, CancellationToken ct)

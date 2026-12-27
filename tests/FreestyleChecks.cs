@@ -11,6 +11,36 @@ internal static partial class Program
         var ready = play with { Rate = 9998, Raw = 999894, Breaks = 0, Mc = true, Picture = new([2], 2, "result") };
         var waiting = ready with { Mc = null, Trusted = false, Reason = "MAX COMBO 배지 확인 필요", Picture = new([1], 1, "result") };
         var early = waiting with { AwaitingReveal = true, Ended = false };
+        var fast = new Tracker();
+        var verified = ready with { Jacket = new(ready.Title!.Value, ready.Name, true, false) };
+        var cfg = new Preferences { UserNo = 7, GameNick="fixture" };
+        var db = Catalog.Load();
+        var score = SelectionScore.FromResult(verified,cfg,db);
+        var automatic = new Tracker();
+        var sent = automatic.Observe(layout,verified,0).Single();
+        var replay = automatic.ClaimResult(layout,verified,score);
+        Check(replay.Automatic && replay.ResultId == sent.Id,"automatic and manual never double-submit");
+        foreach (var kind in new[] {Screen.Freestyle,Screen.OpenDuel,Screen.OpenGroup})
+        {
+            var target = layout with { Kind = kind };
+            var manual = new Tracker();
+            var read = kind == Screen.Freestyle ? ready : ready with { OpenMatch=true, Side=1, Player="fixture", IdentitySeen=true };
+            var value = SelectionScore.FromResult(read,cfg,db);
+            manual.Observe(target,read,0);
+            var claimed = manual.ClaimResult(target,read,value);
+            Check(!claimed.Automatic && claimed.ResultId != null && manual.ClaimResult(target,read,value) == claimed,
+                "manual ownership survives repeat");
+            Check(manual.Observe(target,read,500).Count == 0 && manual.Flush() == null,"manual result adds no play");
+            if (read.OpenMatch)
+                Throws<InvalidDataException>(()=>SelectionScore.FromResult(read with { IdentitySeen=false },cfg,db));
+        }
+        Check(fast.Observe(layout, verified, 0).Single() is { Trusted:true, StableReadings:1 } &&
+            fast.Observe(select,null,100).Count == 0 && fast.Observe(select,null,300).Count == 0 && fast.Flush() == null,
+            "immediate Enter after one complete result");
+        Check(Tracker.VerifiedFrame(verified with { Mc=false, Breaks=3 }) &&
+            !Tracker.VerifiedFrame(verified with { AwaitingReveal=true }) &&
+            !Tracker.VerifiedFrame(verified with { Breaks=null }) && !Tracker.VerifiedFrame(verified with { Rate=9999 }) &&
+            !Tracker.VerifiedFrame(verified with { OpenMatch=true }), "single-frame evidence only for verified freestyle");
         var t = new Tracker();
         for (int i = 0; i < 12; i++)
             Check(t.Observe(layout, i < 5 ? early : waiting, i * 300).Count == 0 && !t.Settled,

@@ -5,6 +5,13 @@ namespace VTrack.Capture;
 
 internal static class Desktop
 {
+    const int ShortcutId = 0x5654;
+    [DllImport("user32.dll", SetLastError = true)] static extern bool RegisterHotKey(IntPtr hwnd,int id,int mods,int key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+    public static bool RegisterSelection(IntPtr hwnd,int mods,int key) =>
+        RegisterHotKey(hwnd,ShortcutId,mods | 0x4000,key); // MOD_NOREPEAT
+    public static void ReleaseSelection(IntPtr hwnd) => UnregisterHotKey(hwnd,ShortcutId);
+    public static bool IsSelectionKey(int message,IntPtr id) => message == 0x312 && id == ShortcutId;
     [StructLayout(LayoutKind.Sequential)]
     struct Bounds { public int L, T, R, B; }
     [StructLayout(LayoutKind.Sequential)]

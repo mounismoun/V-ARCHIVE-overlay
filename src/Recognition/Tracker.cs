@@ -28,6 +28,31 @@ internal sealed class Tracker
     public int Samples => votes;
     public bool InMatch => rounds.Count > 0;
     public bool Spectator => spectator;
+    // The same visible result may already have an automatic upload in progress.
+    // Otherwise reserve it for the shortcut, without emitting a second play on exit.
+    public SelectionScore ClaimResult(Layout layout, Play read, SelectionScore score)
+    {
+        if (lastLayout.Kind != layout.Kind || layout.Kind is not (Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup))
+            throw new InvalidDataException("결과 화면이 바뀌었습니다. 결과가 완전히 표시된 뒤 다시 눌러 주세요.");
+        if (committed && draft is { Trusted: true } prior)
+        {
+            if (prior.Fingerprint != read.Fingerprint)
+                throw new InvalidDataException("이미 확인한 기록과 현재 결과가 다릅니다. 중복 전송을 막기 위해 등록하지 않았습니다.");
+            return score with { ResultId = prior.Id, Automatic = prior.Source == "live" };
+        }
+        if (draft?.Conflict == true && read.Jacket?.Agrees != true)
+            throw new InvalidDataException("앞서 확인한 곡명과 재킷이 달라 재확인이 필요합니다.");
+        committed = true;
+        retry.Reset();
+        draft = read with { Source = "shortcut" };
+        return score with { ResultId = read.Id };
+    }
+    // Trusted includes independent title OCR, chart level, button and difficulty checks.
+    internal static bool VerifiedFrame(Play p) =>
+        !p.Battle && p.Source == "live" && p.Trusted && p.Ended && !p.AwaitingReveal && !p.Reviewed &&
+        p.Judge == "NM" && p.Jacket is { Agrees: true, Conflict: false } cover && cover.Title == p.Title &&
+        p.Button.HasValue && p.Pattern != null && p.Raw is > 0 and <= 1000000 && p.Raw / 100 == p.Rate &&
+        (p.Breaks == 0 && p.Mc == true || p.Breaks > 0 && p.Mc == false && p.Rate < 10000);
     public int VerifiedLane(int? round) => round == number && !rematchNotice ? Active?.VerifiedLane ?? 0 : 0;
     public void ResetLane() => Active?.ResetLane();
     public bool CouldRematch => Active?.Tied == true;
@@ -230,7 +255,8 @@ internal sealed class Tracker
         }
         // A missing badge may arrive well after the digits stop changing. Keep reading
         // until we have a complete result or leave the screen, even after 1.1 s.
-        else if (votes >= ReviewIssues.Required && ms - first >= 260 && (sample.Trusted || !freestyle && ms - first >= 1100))
+        else if (freestyle && VerifiedFrame(sample) ||
+            votes >= ReviewIssues.Required && ms - first >= 260 && (sample.Trusted || !freestyle && ms - first >= 1100))
         {
             committed = true;
             events.Add(sample);

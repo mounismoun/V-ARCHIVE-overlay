@@ -3,7 +3,8 @@
  WindowStyle="None" AllowsTransparency="True" ResizeMode="NoResize" IsHitTestVisible="False" Background="Transparent">
  <Viewbox Stretch="Uniform">
   <Border Name="Card" CornerRadius="9" Width="380" Height="184" BorderThickness="1" BorderBrush="#39393F" Background="#08080A" TextElement.Foreground="#FAFAFB">
-   <Grid Margin="18,14">
+   <Grid>
+   <Grid Name="RecordPanel" Margin="18,14">
     <Grid.RowDefinitions><RowDefinition Height="63"/><RowDefinition Name="ScoreRow" Height="53"/><RowDefinition/></Grid.RowDefinitions>
     <DockPanel>
      <Border Width="60" Height="60" Background="#1C1C22" Margin="0,0,14,0"><Image Name="Cover"/></Border>
@@ -26,6 +27,11 @@
       <TextBlock Name="Player" HorizontalAlignment="Right" TextAlignment="Right" FontSize="13" Margin="12,0,0,0"/>
      </DockPanel>
     </Border>
+   </Grid>
+   <StackPanel Name="MessagePanel" Margin="18,14" Visibility="Collapsed" VerticalAlignment="Center">
+    <TextBlock Name="MessageTitle" FontWeight="SemiBold" FontSize="17" Foreground="#C3CBFF" Margin="0,0,0,7"/>
+    <TextBlock Name="MessageBody" FontSize="14" TextWrapping="Wrap" LineHeight="21" TextTrimming="CharacterEllipsis" MaxHeight="126"/>
+   </StackPanel>
    </Grid>
   </Border>
  </Viewbox>

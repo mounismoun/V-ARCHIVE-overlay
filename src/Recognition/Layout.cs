@@ -46,13 +46,19 @@ internal static class LayoutFinder
     // Check the actual bottom keycaps, not the always-visible DJ POWER label.
     internal static bool FreestyleRevealed(Mat img, Layout r)
     {
-        bool Key(int x, int width, int offset)
+        bool Key(int x, int width, int offset, int y)
         {
-            var rect = r.Field(x, 1371, width, 41);
+            var rect = r.Field(x, y, width, 41);
             rect.X += offset;
-            return White(img, rect) > .13 && HasEdges(img, rect);
+            if (!HasEdges(img,rect)) return false;
+            using var roi = new Mat(img,rect);
+            using var mask = new Mat();
+            Cv2.InRange(roi,Scalar.All(128),Scalar.All(255),mask);
+            return Cv2.CountNonZero(mask) > .16 * roi.Total();
         }
-        bool Footer(int offset) => Key(2375, 62, offset) && Key(2134, 42, offset);
+        // The navigation strip can slide down while the completed result fades on Enter.
+        bool Footer(int offset) => Key(2375,62,offset,1371) && Key(2134,42,offset,1371) ||
+            Key(2375,62,offset,1394) && Key(2134,42,offset,1394);
         bool controls = Footer(0) || r.Edge != 0 && Footer(r.Edge);
         var power = r.Field(1220, 1211, 160, 46);
         bool digits = White(img, power) > .018 && HasEdges(img, power);

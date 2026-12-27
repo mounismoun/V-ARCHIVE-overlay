@@ -244,6 +244,21 @@ internal static partial class Program
             s.Activate(prefs);
             await sync.ProcessOne(prefs,db,default); await sync.ProcessOne(prefs,db,default);
             Check(s.Counts(7).Pending == 0 && s.Get("11")!.Status == States.Posted,"reauthenticate held jobs");
+            var selection = new SelectionScore(7,db.Get(0)!,6,"NM",9995,999569,true);
+            var counts = s.Counts(7);
+            var photos = s.Captures(7).Count;
+            int posts = mock.Posts;
+            Check(await sync.SendSelection(selection,prefs,db,default) &&
+                Format.Decode<ScoreRequest>(mock.Body) is { Score:99.95m, MaxCombo:1, Pattern:"NORMAL", Judge:"NM", Button:6 },
+                "selection submits displayed score");
+            Check(s.Remote(sample) == new Best(9995,true),"selection refreshes remote cache");
+            mock.NoUpdate = true;
+            Check(!await sync.SendSelection(selection with { Mc=false },prefs,db,default),"manual best unchanged");
+            mock.Wrong = true;
+            try { await sync.SendSelection(selection,prefs,db,default); throw new Exception("wrong account"); }
+            catch (ApiFailure e) { Check(e.Auth,"selection verifies profile before POST"); }
+            Check(mock.Posts == posts+2 && s.Counts(7) == counts && s.Captures(7).Count == photos,
+                "shortcut has no play, review, queue or photo");
             s.Dispose();
             Check(!File.ReadAllText(Path.Combine(folder,"vtrack.db")).Contains("fixture-key-not-real"),"no plaintext credentials in DB");
         }

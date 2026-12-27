@@ -26,6 +26,8 @@ internal static partial class Program
             animation: args.ElementAtOrDefault(3), loading: args.ElementAtOrDefault(4));
         if (args[0] == "--conflict-playback") return PlaybackProbe.Run(args[1], args[1], conflictingImage: args[2]);
         if (args[0] == "--open-playback") return PlaybackProbe.Run(args[1], args[2], true);
+        if (args[0] == "--selection-playback") return PlaybackProbe.Run(args[1], args[1],selectionJackets:args[2]);
+        if (args[0] == "--result-shortcut") return PlaybackProbe.Run(args[1], args[1],selectionJackets:args[2],resultShortcut:true);
         if (args[0] == "--gear") return GearCases(args[1], args[2]);
         if (args[0] == "--online") return Online(args[1], args[2], args[3]);
         if (args[0] == "--menus") return Menus(args[1], args[2], args[3]);
@@ -54,6 +56,57 @@ internal static partial class Program
         if (args.FirstOrDefault() == "--window") return WindowProbe.Run(args.ElementAtOrDefault(1));
         using var engine = new Analyzer();
         var db = Catalog.Load();
+        if (args[0] == "--quick-result")
+        {
+            var cache = new Storage.JacketCache(args[1]);
+            db = new Catalog(db.Songs, cache);
+            cache.Load(db, null, null, default).GetAwaiter().GetResult();
+            using var image = Cv2.ImRead(args[2]);
+            var cfg = new Preferences { UserNo = 7 };
+            var read = engine.Read(image, db, cfg);
+            var tracker = new Recognition.Tracker();
+            var result = tracker.Observe(read.Layout,read.Result,0).Single();
+            Check(result.CanAuto(cfg) && result.StableReadings == 1 && tracker.Flush()==null, "single result");
+            Console.WriteLine($"PASS quick result {read.Detail} · {result.StableReadings} frame");
+            var dir = Scratch();
+            try
+            {
+                using var store = new Storage.Store(dir);
+                store.Settings = cfg;
+                var old = result with { Trusted=false, Reason="표본 부족 · 최종 기록 확인",
+                    Picture=new(File.ReadAllBytes(args[2]),result.At,"result") };
+                store.Save(old,db,true,false);
+                store.Attach(old);
+                Check(Recheck.Read(store,db,cfg,old,engine)?.Trusted == false &&
+                    Recheck.Read(store,db,cfg,old,engine,true)?.CanAuto(cfg)==true,"explicit retry only");
+                Console.WriteLine("PASS verified original, explicit retry only");
+            }
+            finally { Clean(dir); }
+            return 0;
+        }
+        if (args[0] == "--selection")
+        {
+            var jackets = new Storage.JacketCache(args[1]);
+            db = new Catalog(db.Songs, jackets);
+            jackets.Load(db, null, null, default).GetAwaiter().GetResult();
+            foreach (var file in args.Skip(2))
+            {
+                using var original = Cv2.ImRead(file);
+                foreach (int h in new[] {original.Height,1080,720,540})
+                {
+                    using var frame = h == original.Height ? original.Clone() :
+                        original.Resize(new Size(h*16/9,h),0,0,InterpolationFlags.Area);
+                    try
+                    {
+                        var score = engine.ReadSelection(frame,LayoutFinder.Find(frame),db,7);
+                        Check(h>=720 && score.Raw/100 == score.Rate, "minimum selection size and score");
+                        Console.WriteLine($"{h} {score.Detail} · {score.Raw}");
+                    }
+                    catch (InvalidDataException e) { Console.WriteLine($"{h} {e.Message}"); }
+                }
+            }
+            return 0;
+        }
         if (args[0] == "--loading")
         {
             using var input = Cv2.ImRead(args[1]);

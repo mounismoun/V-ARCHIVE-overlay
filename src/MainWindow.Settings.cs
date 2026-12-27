@@ -36,6 +36,7 @@ public partial class MainWindow
         PinInput.Text = cfg.ReadProfile ? cfg.FixedNick : cfg.GameNick;
         ShowName();
         OverlaySwitch.IsChecked = cfg.ShowOverlay;
+        ShortcutButton.Content = ShortcutLabel(cfg);
         Corner.SelectedIndex = Math.Clamp(cfg.Corner,0,3);
         Duration.SelectedIndex = Array.IndexOf(durations,cfg.OverlaySeconds) is int i && i >= 0 ? i : 2;
         Gear.SelectedIndex = Math.Clamp(cfg.Gear,0,3); Side.SelectedIndex = Math.Clamp(cfg.Side,0,2);
@@ -210,7 +211,7 @@ public partial class MainWindow
             Scale = (int)HudScale.Value, Opacity = (int)HudOpacity.Value, OverlaySeconds = durations[Duration.SelectedIndex]
         });
         SizeLabel.Text = $"{preferences.Scale}%"; AlphaLabel.Text = $"{preferences.Opacity}%";
-        if (!preferences.ShowOverlay) { result.Clear(); overlay.Hide(); }
+        if (!preferences.ShowOverlay) { ReleaseShortcut(); notice = null; result.Clear(); overlay.Hide(); }
     }
     void ShowStorage()
     {

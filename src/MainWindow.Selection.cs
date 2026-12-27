@@ -1,0 +1,155 @@
+using System.Windows;
+using System.Windows.Input;
+using VTrack.Archive;
+using VTrack.Capture;
+using VTrack.Recognition;
+using VTrack.Ui;
+
+namespace VTrack;
+public partial class MainWindow
+{
+    bool editingKey, registered, keyConflict;
+    Task? sendingSelection;
+    string? lastManualResult;
+    sealed record Notice(int Profile, string Title, string Text, long Until);
+    Notice? notice;
+
+    static string ShortcutLabel(Preferences cfg)
+    {
+        var mods = (ModifierKeys)cfg.SelectionModifiers;
+        return (mods.HasFlag(ModifierKeys.Control) ? "Ctrl+" : "") +
+            (mods.HasFlag(ModifierKeys.Alt) ? "Alt+" : "") +
+            (mods.HasFlag(ModifierKeys.Shift) ? "Shift+" : "") +
+            KeyInterop.KeyFromVirtualKey(cfg.SelectionKey);
+    }
+    void EditShortcut(object sender,RoutedEventArgs e)
+    {
+        ReleaseShortcut();
+        ShortcutButton.Focus();
+        editingKey = true;
+        ShortcutButton.Content = "키 입력 · Esc 취소";
+    }
+    void CancelShortcut(object sender,KeyboardFocusChangedEventArgs e)
+    {
+        editingKey = false;
+        ShortcutButton.Content = ShortcutLabel(preferences);
+    }
+    void ResetShortcut(object sender,RoutedEventArgs e) => ChangeShortcut(0x2D,0);
+    void CaptureShortcut(KeyEventArgs e)
+    {
+        e.Handled = true;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (e.IsRepeat || key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl or
+            Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin) return;
+        editingKey = false;
+        ShortcutButton.Content = ShortcutLabel(preferences);
+        if (key == Key.Escape) return;
+        int vk = KeyInterop.VirtualKeyFromKey(key);
+        if (vk <= 0 || Keyboard.Modifiers.HasFlag(ModifierKeys.Windows) || key == Key.F12)
+        {
+            Notify("Windows 예약 키입니다. 다른 키나 Ctrl·Shift·Alt 조합을 사용해 주세요.");
+            return;
+        }
+        ChangeShortcut(vk,(int)Keyboard.Modifiers);
+    }
+    void ChangeShortcut(int vk,int mods)
+    {
+        ReleaseShortcut();
+        if (!Desktop.RegisterSelection(handle,mods,vk))
+        {
+            Notify("다른 앱 또는 Windows에서 사용 중인 단축키입니다. 기존 설정을 유지합니다.");
+            return;
+        }
+        Desktop.ReleaseSelection(handle);
+        Save(preferences with { SelectionKey = vk, SelectionModifiers = mods });
+        ShortcutButton.Content = ShortcutLabel(preferences);
+    }
+    void ReleaseShortcut()
+    {
+        if (registered) Desktop.ReleaseSelection(handle);
+        registered = keyConflict = false;
+    }
+    void UpdateShortcut()
+    {
+        if (test) return;
+        var cfg = preferences;
+        if (editingKey || editAccount || !cfg.ShowOverlay || cfg.Profile <= 0 ||
+            lastFeed is not { Width: > 0 } feed || feed.Hwnd == 0 || Desktop.GetForegroundWindow() != feed.Hwnd ||
+            feed.Layout.Kind is not (Screen.Select or Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup) &&
+            !(feed.Layout.Kind == Screen.Other && feed.Layout.ObservedGear == 0 &&
+                (feed.Width < 1280 || feed.Height < 720)))
+        {
+            ReleaseShortcut();
+            return;
+        }
+        if (registered || keyConflict) return;
+        registered = Desktop.RegisterSelection(handle,cfg.SelectionModifiers,cfg.SelectionKey);
+        if (!registered)
+        {
+            keyConflict = true;
+            ShowNotice("단축키 사용 불가",$"{ShortcutLabel(cfg)} 키가 이미 사용 중입니다. 설정에서 기록 전송 단축키를 변경해 주세요.");
+        }
+    }
+    IntPtr ShortcutHook(IntPtr hwnd,int msg,IntPtr wParam,IntPtr lParam,ref bool handled)
+    {
+        if (!Desktop.IsSelectionKey(msg,wParam) || !registered) return IntPtr.Zero;
+        handled = true;
+        if (!closing && !editAccount && preferences.ShowOverlay && lastFeed is { } f &&
+            f.Hwnd == Desktop.GetForegroundWindow() && sendingSelection?.IsCompleted != false)
+            sendingSelection = SubmitSelection(f,preferences);
+        return IntPtr.Zero;
+    }
+
+    async Task SubmitSelection(Feed frame, Preferences cfg)
+    {
+        var ct = lifetime.Token;
+        try
+        {
+            ShowNotice("기록 확인 중","현재 화면을 잠시 유지해 주세요.");
+            var score = await loop.ScanSelection(frame.Hwnd,cfg.Profile,ct,frame.Layout.Kind);
+            if (closing || cfg.Profile != preferences.Profile) return;
+            if (score.Automatic)
+            {
+                var saved = store.Get(score.ResultId!);
+                if (saved != null && saved.Play.Profile == cfg.Profile && ResultStatus.Allowed(saved))
+                {
+                    notice = null;
+                    result.Saved(saved,Environment.TickCount64,preferences.OverlaySeconds);
+                    DrawOverlay();
+                }
+                else ShowNotice("이미 인식한 결과", "같은 판을 다시 전송하지 않았습니다. 플레이 기록에서 등록 상태를 확인해 주세요.");
+                return;
+            }
+            if (score.ResultId != null && score.ResultId == lastManualResult)
+            {
+                ShowNotice("이미 전송한 결과",score.Detail);
+                return;
+            }
+            await network.WaitAsync(ct);
+            bool updated;
+            try
+            {
+                if (cfg.Profile != preferences.Profile || !preferences.ShowOverlay || editAccount ||
+                    Desktop.GetForegroundWindow() != frame.Hwnd || frame.Layout.IsResult && cfg.GameNick != preferences.GameNick)
+                    throw new InvalidDataException("게임 창이나 설정이 변경되어 등록을 취소했습니다.");
+                ShowNotice("V-ARCHIVE 전송 중",score.Detail,30);
+                updated = await sync.SendSelection(score,cfg,catalog,ct);
+                if (score.ResultId != null) lastManualResult = score.ResultId;
+            }
+            finally { network.Release(); }
+            if (!closing && cfg.Profile == preferences.Profile)
+                ShowNotice(updated ? "V-ARCHIVE 갱신 완료" : "V-ARCHIVE 미갱신",score.Detail);
+        }
+        catch (Exception e)
+        {
+            if (!closing && cfg.Profile == preferences.Profile) ShowNotice("기록 전송 실패",Sync.SafeError(e));
+        }
+    }
+
+    void ShowNotice(string title,string text,int seconds = 8)
+    {
+        if (!preferences.ShowOverlay || editAccount || closing) return;
+        notice = new(preferences.Profile,title,text,Environment.TickCount64 + seconds*1000L);
+        DrawOverlay();
+    }
+}
