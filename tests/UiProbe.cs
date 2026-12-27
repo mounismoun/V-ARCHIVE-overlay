@@ -86,6 +86,12 @@ internal static partial class Program
         w.Reload();
         Check(w.HistoryList.Items.Count == 12 && w.PlayCount.Text == "12","history count");
         w.SettingsTab.IsChecked = true;
+        Check(w.CaptureMethod.SelectedIndex == 0,"default automatic capture");
+        w.CaptureMethod.SelectedIndex = 1;
+        Check(s.Settings.CaptureMode == CaptureMode.Client,"save client capture");
+        w.CaptureMethod.SelectedIndex = 2;
+        Check(s.Settings.CaptureMode == CaptureMode.Windows,"save Windows capture");
+        w.CaptureMethod.SelectedIndex = 0;
         Check(w.ShortcutButton.Content.ToString()=="Insert","default selection shortcut");
         var hwnd = new System.Windows.Interop.WindowInteropHelper(w).Handle;
         Check(Desktop.RegisterSelection(hwnd,0,0x2D),"register Insert on desktop");

@@ -1,5 +1,11 @@
 # VTrack 검증 기록
 
+## 0.4.9 캡처 테두리
+
+- Windows 11 빌드 26300에서 `--window`로 테스트 창을 열어 권한 허용과 세션의 `IsBorderRequired == false`를 확인했다. `--client-window`는 다른 창이 앞을 가렸을 때 프레임을 반환하지 않았다. 두 경로 모두 960×540 및 1152×648에서 Nightmare 6B HD, 99.08%, 990889, BREAK 2를 읽었다.
+- `--focus-playback`과 `--client-focus`에 동일한 결과, 선곡, 재킷 폴더, 플레이 화면을 지정했다. 테스트 창에서 포커스를 두 번 전환하고 결과 복귀 165ms 뒤 선곡 화면으로 넘겨도 각각 한 건만 저장했다. Windows 캡처의 권한 요청은 한 번, 게임 창 영역에서는 0번이었다.
+- `--ui`로 기본값과 설정 저장을 확인했다. SDK 참조는 22000으로 올리고 최소 지원 OS는 19041로 유지했다. Windows 10 실기, 실제 DJMAX 렌더링 및 다른 녹화 앱과의 동시 사용은 별도로 확인해야 한다.
+
 ## 0.4.8 설치판과 앱 업데이트
 
 - `--ui`는 임시 DB와 가짜 업데이트 서비스를 사용한다. 시작 시 한 번 조회, 나중에, 설정 재조회, 최신 상태, 오프라인 실패, 다운로드 실패 후 재시도, 종료 후 재시작 요청 한 번 및 설정 유지를 확인한다. 버전은 0.4.9와 0.4.10을 비교하고 이전 버전·사전 공개·다른 패키지·잘못된 파일명을 거부한다.
@@ -79,7 +85,7 @@ Windows에서 PowerShell 7로 아래처럼 실행한다. 빌드 스크립트는 
 
 ~~~powershell
 .\scripts\Build.ps1
-$tests = '.\tests\bin\Release\net10.0-windows10.0.19041.0\win-x64\VTrack.Tests.exe'
+$tests = '.\tests\bin\Release\net10.0-windows10.0.22000.0\win-x64\VTrack.Tests.exe'
 & $tests
 & $tests --cues
 & $tests --battle-ocr
@@ -165,7 +171,7 @@ Windows x64 Release 빌드에서 임시 DB와 모의 HTTP 응답을 사용했다
 [빌드](README.md#소스에서-빌드) 후 PowerShell에서 실행한다. 테스트 화면을 띄우는 명령은 Windows 데스크톱 세션이 필요하다. 개인 이미지, 테스트 목록과 임시 DB는 저장소에 포함하지 않는다.
 
 ~~~powershell
-$runner = '.\tests\bin\Release\net10.0-windows10.0.19041.0\win-x64\VTrack.Tests.exe'
+$runner = '.\tests\bin\Release\net10.0-windows10.0.22000.0\win-x64\VTrack.Tests.exe'
 & $runner
 & $runner --public
 & $runner --ui

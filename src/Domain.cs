@@ -92,6 +92,8 @@ internal sealed class Catalog
         return v[^1];
     }
 }
+internal enum CaptureMode { Auto, Client, Windows }
+
 internal record Preferences
 {
     public string Nick { get; init; } = "";
@@ -119,6 +121,7 @@ internal record Preferences
     public int Side { get; init; }
     public bool AvoidGear { get; init; }
     public bool ShowOverlay { get; init; } = true;
+    public CaptureMode CaptureMode { get; init; }
     public int SelectionKey { get; init; } = 0x2D; // VK_INSERT
     public int SelectionModifiers { get; init; }
     public int Corner { get; init; } = 1;

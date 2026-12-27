@@ -29,6 +29,7 @@ internal static partial class Program
         if (args[0] == "--open-playback") return PlaybackProbe.Run(args[1], args[2], true);
         if (args[0] == "--selection-playback") return PlaybackProbe.Run(args[1], args[1],selectionJackets:args[2]);
         if (args[0] == "--focus-playback") return PlaybackProbe.Run(args[1],args[2],selectionJackets:args[3],focusPlay:args[4]);
+        if (args[0] == "--client-focus") return PlaybackProbe.Run(args[1],args[2],selectionJackets:args[3],focusPlay:args[4],clientMode:true);
         if (args[0] == "--result-shortcut") return PlaybackProbe.Run(args[1], args[1],selectionJackets:args[2],resultShortcut:true);
         if (args[0] == "--gear") return GearCases(args[1], args[2]);
         if (args[0] == "--online") return Online(args[1], args[2], args[3]);
@@ -57,6 +58,7 @@ internal static partial class Program
             return 0;
         }
         if (args.FirstOrDefault() == "--window") return WindowProbe.Run(args.ElementAtOrDefault(1));
+        if (args.FirstOrDefault() == "--client-window") return WindowProbe.Run(args.ElementAtOrDefault(1),true);
         using var engine = new Analyzer();
         var db = Catalog.Load();
         if (args[0] == "--batch-review")

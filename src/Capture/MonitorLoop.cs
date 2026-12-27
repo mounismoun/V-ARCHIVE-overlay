@@ -23,12 +23,15 @@ internal sealed class MonitorLoop : IDisposable
     readonly Action<Play> save;
     readonly Action<int>? leaveResult;
     readonly Func<IntPtr> findGame, foreground;
+    readonly Func<Task<bool>> requestBorderless;
     public MonitorLoop(Func<Catalog> db, Func<Preferences> config, Action<Feed> onFrame, Action<Play> onSave,
-        Func<IntPtr>? window = null, Func<IntPtr>? active = null, Action<int>? leaveResult = null)
+        Func<IntPtr>? window = null, Func<IntPtr>? active = null, Action<int>? leaveResult = null,
+        Func<Task<bool>>? requestBorderless = null)
     {
         findGame = window ?? Desktop.FindGame; foreground = active ?? Desktop.GetForegroundWindow;
         songs = db; settings = config; update = onFrame; save = onSave;
         this.leaveResult = leaveResult;
+        this.requestBorderless = requestBorderless ?? GameCapture.RequestBorderless;
     }
     internal static System.Windows.Media.Imaging.BitmapSource Bitmap(Mat bgr)
     {
@@ -152,10 +155,16 @@ internal sealed class MonitorLoop : IDisposable
         }
     }
 
+    internal static bool UseClient(CaptureMode mode, bool supportsBorderless) =>
+        mode == CaptureMode.Client || mode == CaptureMode.Auto && !supportsBorderless;
+
     async Task Capture(ChannelWriter<Frame> writer,CancellationToken ct)
     {
         var clock = Stopwatch.StartNew();
-        GameCapture? capture = null;
+        IGameCapture? capture = null;
+        bool supportsBorderless = OperatingSystem.IsWindowsVersionAtLeast(10,0,20348);
+        bool? allowed = null;
+        bool client = false;
         IntPtr game = 0;
         int generation = 0, revision = -1;
         long lastFrame = 0;
@@ -196,12 +205,24 @@ internal sealed class MonitorLoop : IDisposable
                         Volatile.Read(ref request)?.Done.TrySetException(new InvalidDataException("게임 창이 비활성화되어 전송을 취소했습니다."));
                         Pause("게임 비활성",true); delay = 32; continue;
                     }
+                    var cfg = settings();
+                    bool nextClient = UseClient(cfg.CaptureMode,supportsBorderless);
+                    if (nextClient != client)
+                    {
+                        capture?.Dispose(); capture = null;
+                        client = nextClient;
+                    }
                     if (capture == null)
                     {
-                        capture = new GameCapture(game);
+                        if (!client && supportsBorderless && allowed == null)
+                        {
+                            // Ask once, then recheck focus and preferences after the consent UI.
+                            allowed = await requestBorderless().WaitAsync(ct);
+                            continue;
+                        }
+                        capture = client ? new ClientCapture(game) : new GameCapture(game,allowed == true);
                         lastFrame = clock.ElapsedMilliseconds; revision = -1;
                     }
-                    var cfg = settings();
                     long capturedAt = Environment.TickCount64;
                     Mat? image = capture.Next();
                     long now = clock.ElapsedMilliseconds;
@@ -211,7 +232,7 @@ internal sealed class MonitorLoop : IDisposable
                         if (now - lastFrame > 4200)
                         {
                             capture.Dispose(); capture = null; delay = 500;
-                            Pause("게임 화면에 연결할 수 없습니다. 창 모드 또는 보더리스를 확인해 주세요.");
+                            Pause(client ? ClientCapture.Help : "게임 화면에 연결할 수 없습니다. 창 모드 또는 보더리스를 확인해 주세요.");
                         }
                         continue;
                     }
@@ -247,7 +268,7 @@ internal sealed class MonitorLoop : IDisposable
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     capture?.Dispose(); capture = null;
-                    Pause("게임 화면에 연결할 수 없습니다. 창 모드 또는 보더리스를 확인해 주세요.");
+                    Pause(client ? ClientCapture.Help : "게임 화면에 연결할 수 없습니다. 창 모드 또는 보더리스를 확인해 주세요.");
                     delay = 3200;
                 }
             }

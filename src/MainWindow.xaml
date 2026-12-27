@@ -295,6 +295,11 @@
         <Border Style="{StaticResource Rule}"><DockPanel>
          <TextBlock Style="{StaticResource SettingName}" Text="게임 화면"/>
          <StackPanel>
+          <DockPanel>
+           <ComboBox DockPanel.Dock="Right" Name="CaptureMethod" Width="168" SelectionChanged="SettingsChanged" AutomationProperties.Name="캡처 방식"/>
+           <TextBlock FontWeight="SemiBold" Text="캡처 방식" VerticalAlignment="Center"/>
+          </DockPanel>
+          <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,14" TextWrapping="Wrap" Text="노란 테두리가 남으면 ‘게임 창 영역’을 선택하세요. 화면이 검게 나오면 ‘Windows 캡처’로 바꿔 주세요."/>
           <DockPanel><CheckBox DockPanel.Dock="Right" Name="OverlaySwitch" Style="{StaticResource Switch}" Checked="SettingsChanged" Unchecked="SettingsChanged" AutomationProperties.Name="게임 오버레이"/><TextBlock FontWeight="SemiBold" Text="게임 오버레이"/></DockPanel>
           <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,7" TextWrapping="Wrap" Text="로딩 중에는 선택한 곡을, 플레이 후에는 인식한 결과를 표시합니다."/>
           <DockPanel Margin="0,7,0,0">

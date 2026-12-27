@@ -12,7 +12,7 @@ namespace VTrack.Tests;
 
 internal static class WindowProbe
 {
-    internal static int Run(string? path)
+    internal static int Run(string? path, bool clientMode = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new Window
@@ -23,6 +23,7 @@ internal static class WindowProbe
             Left = 50,
             Top = 40,
             ShowActivated = false,
+            Topmost = clientMode,
             ShowInTaskbar = false,
             WindowStyle = WindowStyle.None,
             ResizeMode = ResizeMode.NoResize,
@@ -41,7 +42,23 @@ internal static class WindowProbe
             {
                 using var engine = new Analyzer();
                 var catalog = Catalog.Load();
-                using var cap = await Task.Run(() => new GameCapture(handle));
+                bool allowed = !clientMode && await GameCapture.RequestBorderless();
+                using IGameCapture cap = clientMode ? new ClientCapture(handle) : await Task.Run(() => new GameCapture(handle,allowed));
+                if (cap is GameCapture wgc)
+                {
+                    Console.WriteLine($"WGC access={allowed}, borderless={wgc.Borderless}");
+                    if (allowed && !wgc.Borderless) throw new Exception("Borderless session expected.");
+                }
+                else
+                {
+                    var cover = new Window { Owner=window, Width=160, Height=120, Left=110, Top=100,
+                        ShowActivated=false, ShowInTaskbar=false, Topmost=true };
+                    cover.Show();
+                    await Task.Delay(150);
+                    using var blocked = cap.Next();
+                    cover.Close();
+                    if (blocked != null) throw new Exception("Overlapping window included in capture");
+                }
                 foreach (var width in new[] { 960, 1152 })
                 {
                     window.Width = width; window.Height = width * 9 / 16;
@@ -56,7 +73,7 @@ internal static class WindowProbe
                             if (frame == null || frame.Width != client.Width || frame.Height != client.Height) continue;
                             var reading = engine.Read(frame, catalog, new());
                             var mean = OpenCvSharp.Cv2.Mean(frame);
-                            Console.WriteLine($"WGC {frame.Width}x{frame.Height} rev.{cap.Revision} {reading.Detail} ({mean.Val1:F0})");
+                            Console.WriteLine($"{cap.GetType().Name} {frame.Width}x{frame.Height} rev.{cap.Revision} {reading.Detail} ({mean.Val1:F0})");
                             if (path == null && mean.Val1 > 90 || path != null && reading.Result?.Title != null) return;
                         }
                         throw new TimeoutException("No usable frame.");

@@ -22,6 +22,10 @@ internal static class Desktop
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Bounds rect);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int value, int size);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, in int value, int size);
     public static void DarkTitle(IntPtr hwnd, bool dark = true)
@@ -59,12 +63,31 @@ internal static class Desktop
         if (hwnd == 0 || IsIconic(hwnd) || !GetClientRect(hwnd, out var r) || !ClientToScreen(hwnd, ref pt)) return default;
         return new Rect(pt.X, pt.Y, r.R - r.L, r.B - r.T);
     }
+    internal static bool Uncovered(IntPtr hwnd, Rect client)
+    {
+        // Skip a frame if a visible higher window could contribute unrelated pixels.
+        // Bound the traversal in case the z-order changes while walking it.
+        var above = hwnd;
+        for (int i = 0; i < 256; i++)
+        {
+            above = GetWindow(above,3); // GW_HWNDPREV
+            if (above == 0) return true;
+            if (!IsWindowVisible(above) || IsIconic(above) || !GetWindowRect(above,out var r) ||
+                r.L >= client.Right || r.R <= client.Left || r.T >= client.Bottom || r.B <= client.Top ||
+                r.L >= r.R || r.T >= r.B) continue;
+            if (DwmGetWindowAttribute(above,14,out int cloaked,sizeof(int)) == 0 && cloaked != 0) continue;
+            GetWindowThreadProcessId(above,out uint pid);
+            if (pid == Environment.ProcessId && (GetWindowLongPtr(above,-20).ToInt64() & 0x80020) == 0x80020) continue;
+            return false;
+        }
+        return false;
+    }
     public static Rect Crop(IntPtr hwnd, int width, int height)
     {
         var client = Client(hwnd);
         if (client.Width < 120 || client.Height < 120) return default;
         if (width == client.Width && height == client.Height) return new Rect(0, 0, width, height);
-        if (DwmGetWindowAttribute(hwnd, 9, out var f, Marshal.SizeOf<Bounds>()) == 0)
+        if (DwmGetWindowAttribute(hwnd, 9, out Bounds f, Marshal.SizeOf<Bounds>()) == 0)
         {
             int x = client.Left - f.L, y = client.Top - f.T;
             if (x >= 0 && y >= 0 && x + client.Width <= width + 2 && y + client.Height <= height + 2)

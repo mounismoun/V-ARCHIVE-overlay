@@ -16,7 +16,7 @@ internal static class PlaybackProbe
 {
     public static int Run(string result, string select, bool open = false, string? expectedNick = null, string? conflictingImage = null,
         string? animation = null, string? loading = null, string? selectionJackets = null, bool resultShortcut = false,
-        string? focusPlay = null, bool earlyExit = false)
+        string? focusPlay = null, bool earlyExit = false, bool clientMode = false)
     {
         var app = new App { TestHost = true }; app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var source = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(focusPlay ?? loading ?? animation ?? result))) };
@@ -30,6 +30,7 @@ internal static class PlaybackProbe
         var field = new Window
         {
             Title = "VTrack  ·  자체 캡처 검사",
+            Topmost = clientMode,
             WindowStyle = WindowStyle.None,
             ShowActivated = false,
             Left = SystemParameters.WorkArea.Left + 20,
@@ -43,7 +44,7 @@ internal static class PlaybackProbe
         var animator = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
         animator.Tick += (_, _) => source.Opacity = source.Opacity < 1 ? 1 : .998;
         var hud = new Overlay();
-        var pref = new Preferences();
+        var pref = new Preferences { CaptureMode = clientMode ? CaptureMode.Client : CaptureMode.Auto };
         var folder = Path.Combine(".test", "playback-" + Guid.NewGuid().ToString("N"));
         using var store = new Store(folder);
         var db = store.Songs();
@@ -90,6 +91,7 @@ internal static class PlaybackProbe
             int saves = 0, selected = 0, retries = 0;
             int active = 1, gameplay = 0, pauses = 0;
             string last = "";
+            int consentRequests = 0;
             using var loop = new MonitorLoop(() => db, () => pref, f =>
             {
                 if (f.Message != last) Console.WriteLine($"{time.ElapsedMilliseconds} {f.Message} {f.Width}x{f.Height} {f.TimeMs}ms");
@@ -135,7 +137,12 @@ internal static class PlaybackProbe
                 SaveCapture(p,open);
                 Console.WriteLine($"SAVE {p.Name} {p.Button} {p.Judge} {p.Rate} MC={p.Mc}");
                 if (Interlocked.Increment(ref saves) == 1 && expectedNick == null) done.TrySetResult();
-            }, () => handle, () => Volatile.Read(ref active) == 1 ? handle : IntPtr.Zero,store.LeaveResult);
+            }, () => handle, () => Volatile.Read(ref active) == 1 ? handle : IntPtr.Zero,store.LeaveResult,
+                () =>
+                {
+                    Interlocked.Increment(ref consentRequests);
+                    return field.Dispatcher.InvokeAsync(GameCapture.RequestBorderless).Task.Unwrap();
+                });
             animator.Start();
             var monitor = Task.Run(() => loop.Run(cts.Token));
             try
@@ -176,6 +183,8 @@ internal static class PlaybackProbe
                     source.Source = menu;
                     await Wait(()=>selected>=2);
                     if (saves != 1 || store.Recent(0,false).Count != 1) throw new Exception("missed or duplicate result");
+                    int expected = !clientMode && OperatingSystem.IsWindowsVersionAtLeast(10,0,20348) ? 1 : 0;
+                    if (consentRequests != expected) throw new Exception("unexpected number of permission requests");
                     Console.WriteLine("PASS gameplay refocus, final-note blur, fast Enter, one save");
                     exit = 0;
                     return;

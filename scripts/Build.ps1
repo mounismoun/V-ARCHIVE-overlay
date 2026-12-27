@@ -19,7 +19,7 @@ try {
     }
     dotnet build tests/VTrack.Tests.csproj -c Release -p:SelfContained=true --no-restore
     if ($LASTEXITCODE) {throw 'Build failed'}
-    $tests = './tests/bin/Release/net10.0-windows10.0.19041.0/win-x64/VTrack.Tests.exe'
+    $tests = './tests/bin/Release/net10.0-windows10.0.22000.0/win-x64/VTrack.Tests.exe'
     & $tests
     if ($LASTEXITCODE) {throw 'Test failure'}
     & $tests --cues

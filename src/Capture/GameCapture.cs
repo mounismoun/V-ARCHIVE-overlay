@@ -7,13 +7,21 @@ using Windows.Graphics;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.DirectX.Direct3D11;
+using Windows.Security.Authorization.AppCapabilityAccess;
 using WinRT;
 using PixelFormat = Windows.Graphics.DirectX.DirectXPixelFormat;
 using MapFlags = Vortice.Direct3D11.MapFlags;
 namespace VTrack.Capture;
 
+internal interface IGameCapture : IDisposable
+{
+    bool Closed { get; }
+    int Revision { get; }
+    Mat? Next();
+}
+
 // All GPU reads and lifetime changes are owned by one consumer. No FrameArrived work on the UI thread.
-internal sealed class GameCapture : IDisposable
+internal sealed class GameCapture : IGameCapture
 {
     [DllImport("combase.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern int WindowsCreateString(string value, int length, out IntPtr handle);
@@ -69,7 +77,22 @@ internal sealed class GameCapture : IDisposable
     public bool Closed => closed;
     public int Revision { get; private set; }
     const PixelFormat Pixel = PixelFormat.B8G8R8A8UIntNormalized;
-    public GameCapture(IntPtr window)
+    public static async Task<bool> RequestBorderless()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10,0,20348)) return false;
+        try
+        {
+            var access = await GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless);
+            return access == AppCapabilityAccessStatus.Allowed;
+        }
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    internal bool Borderless { get; private set; }
+    public GameCapture(IntPtr window, bool borderless)
     {
         if (!GraphicsCaptureSession.IsSupported()) throw new PlatformNotSupportedException("Windows 캡처 기능을 사용할 수 없습니다.");
         hwnd = window;
@@ -87,6 +110,18 @@ internal sealed class GameCapture : IDisposable
             pool = Direct3D11CaptureFramePool.CreateFreeThreaded(winrtDevice, Pixel, 2, size);
             session = pool.CreateCaptureSession(item);
             session.IsCursorCaptureEnabled = false;
+            if (borderless && OperatingSystem.IsWindowsVersionAtLeast(10,0,20348))
+            {
+                try
+                {
+                    session.IsBorderRequired = false;
+                    Borderless = !session.IsBorderRequired;
+                }
+                catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    // The OS may revoke permission between the request and a focus change.
+                }
+            }
             session.StartCapture();
         }
         catch { Dispose(); throw; }

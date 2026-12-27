@@ -51,6 +51,10 @@ internal static partial class Program
     static void Core()
     {
         Catalog db = Catalog.Load();
+        Check(!Capture.MonitorLoop.UseClient(CaptureMode.Auto,true) &&
+            Capture.MonitorLoop.UseClient(CaptureMode.Auto,false),"auto borderless capture by OS support");
+        Check(Capture.MonitorLoop.UseClient(CaptureMode.Client,true) &&
+            !Capture.MonitorLoop.UseClient(CaptureMode.Windows,false),"capture overrides");
         Check(db.Songs.Length > 600, "db missing");
         Check(db.Resolve("Alone").Song == null && db.Resolve("Alone", "Nauts").Song?.Title == 441, "duplicate song");
         Check(db.Get(0)?.ChartAt(6, "NM") != null, "id zero");

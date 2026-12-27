@@ -24,6 +24,7 @@ public partial class MainWindow
         Duration.ItemsSource = durations.Select(n => $"{n}초").ToArray();
         Gear.ItemsSource = new[] { "자동 감지","왼쪽","가운데","오른쪽" };
         Side.ItemsSource = new[] { "닉네임 자동","왼쪽만","오른쪽만" };
+        CaptureMethod.ItemsSource = new[] { "자동", "게임 창 영역", "Windows 캡처" };
     }
     void ApplySettings()
     {
@@ -36,6 +37,7 @@ public partial class MainWindow
         PinInput.Text = cfg.ReadProfile ? cfg.FixedNick : cfg.GameNick;
         ShowName();
         OverlaySwitch.IsChecked = cfg.ShowOverlay;
+        CaptureMethod.SelectedIndex = Enum.IsDefined(cfg.CaptureMode) ? (int)cfg.CaptureMode : 0;
         ShortcutButton.Content = ShortcutLabel(cfg);
         Corner.SelectedIndex = Math.Clamp(cfg.Corner,0,3);
         Duration.SelectedIndex = Array.IndexOf(durations,cfg.OverlaySeconds) is int i && i >= 0 ? i : 2;
@@ -209,6 +211,7 @@ public partial class MainWindow
         Save(preferences with
         {
             ShowOverlay = OverlaySwitch.IsChecked == true, Gear = Gear.SelectedIndex,
+            CaptureMode = (CaptureMode)CaptureMethod.SelectedIndex,
             Side = Side.SelectedIndex, AvoidGear = AvoidGear.IsChecked == true, Corner = Corner.SelectedIndex,
             Scale = (int)HudScale.Value, Opacity = (int)HudOpacity.Value, OverlaySeconds = durations[Duration.SelectedIndex]
         });

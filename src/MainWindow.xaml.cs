@@ -50,7 +50,8 @@ public partial class MainWindow : Window
         updates = updater ?? (test ? null : new AppUpdates());
         AppVersion.Text = $"VTrack v{AppUpdates.Version}";
         overlay = new() { Jackets = store.Jackets };
-        loop = new MonitorLoop(() => catalog,() => preferences,OnFrame,OnSave,leaveResult:store.LeaveResult);
+        loop = new MonitorLoop(() => catalog,() => preferences,OnFrame,OnSave,leaveResult:store.LeaveResult,
+            requestBorderless:() => Dispatcher.InvokeAsync(GameCapture.RequestBorderless).Task.Unwrap());
         sync.StatusChanged += UploadChanged;
         SourceInitialized += (_,_) =>
         {
