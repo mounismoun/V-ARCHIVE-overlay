@@ -79,6 +79,9 @@
         <TextBlock Text="회" Margin="2,8,0,0"/>
         <Button DockPanel.Dock="Right" Name="Order" Click="SortHistory" Style="{StaticResource Quiet}" Content="최근 플레이  ↓"/>
         <Button DockPanel.Dock="Right" Name="LeaveMatch" Style="{StaticResource Quiet}" Content="경기 필터 해제  ×" Click="ClearMatch" Visibility="Collapsed"/>
+        <TextBlock Name="ResultTip" Style="{StaticResource Hint}" Margin="24,4,10,0" TextWrapping="Wrap" LineHeight="20">
+         <Run Foreground="{DynamicResource Ink}" FontWeight="SemiBold">결과 화면에서 잠시 기다렸다가 Enter를 눌러 주세요.</Run> 바로 넘기면 기록이 누락될 수 있습니다.
+        </TextBlock>
        </DockPanel>
        <ui:FilterBar x:Name="PlayFilter" Grid.Row="1" Margin="0,0,0,15"/>
        <Border Name="HistoryHeader" Grid.Row="2" Background="{DynamicResource Nav}" Padding="10,11,10,11">

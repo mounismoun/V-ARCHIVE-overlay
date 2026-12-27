@@ -54,6 +54,38 @@ internal static partial class Program
         skip.Observe(layout, early, 0);
         skip.Observe(select, null, 180);
         var partial = skip.Observe(select, null, 500).Single();
+        var exit = new Capture.FreestyleExit();
+        Check(!exit.Observe(layout,early,false,0) && !exit.Observe(default,null,false,150) &&
+            !exit.Observe(select,null,false,300) && exit.Observe(select,null,false,500) &&
+            !exit.Observe(select,null,false,650),"short result warns once after a fade and confirmed selection");
+        Check(!exit.Observe(layout,verified,true,0) && !exit.Observe(select,null,true,200) &&
+            !exit.Observe(select,null,false,400),"quick success has no Enter warning");
+        var level = ready with { Trusted=false, Reason="레벨 확인 필요",StableReadings=1 };
+        exit.Observe(layout,early,false,0);
+        exit.Observe(layout,level,false,2200);
+        exit.Observe(select,null,false,2500);
+        Check(exit.Observe(select,null,false,2700) &&
+            ReviewIssues.Explain(level with { ShortResult=true }).Contains("레벨") &&
+            ReviewIssues.Explain(level with { ShortResult=true }).Contains("Enter") &&
+            !ReviewIssues.Explain(level).Contains("Enter"),"time the revealed result separately from animation");
+        exit.Observe(layout,level,false,0);
+        exit.Observe(layout,level,false,2500);
+        exit.Observe(select,null,false,2600);
+        Check(!exit.Observe(select,null,false,2800),"persistent OCR issue keeps original diagnosis");
+        exit.Observe(layout,early,false,0);
+        exit.Observe(default,null,false,6000);
+        exit.Observe(select,null,false,6200);
+        Check(!exit.Observe(select,null,false,6400),"reward occlusion is not a fast skip");
+        exit.Observe(layout,level,false,0);
+        exit.Reset();
+        exit.Observe(select,null,false,150);
+        Check(!exit.Observe(select,null,false,300),"capture restart clears early exit");
+        exit.Observe(layout,level with { Rate=null,Raw=null },false,0);
+        exit.Observe(select,null,false,160);
+        Check(exit.Observe(select,null,false,320),"recognizable result without score still gets exit tip");
+        exit.Observe(layout,level with { OpenMatch=true },false,0);
+        exit.Observe(select,null,false,160);
+        Check(!exit.Observe(select,null,false,320),"no freestyle tip for online results");
         Check(!partial.Trusted && partial.Reason.Contains("연출 완료") && partial.Reason.Contains("MAX COMBO"),
             "early exit explains incomplete result and missing badge");
         var old = ReviewIssues.Describe(waiting with { StableReadings = 1 }, "원본 재판독 · 곡과 채보를 확인해 주세요.");

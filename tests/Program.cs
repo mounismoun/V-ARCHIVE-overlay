@@ -24,6 +24,7 @@ internal static partial class Program
         }
         if (args[0] == "--playback") return PlaybackProbe.Run(args[1], args[2],
             animation: args.ElementAtOrDefault(3), loading: args.ElementAtOrDefault(4));
+        if (args[0] == "--early-exit") return PlaybackProbe.Run(args[1],args[2],earlyExit:true);
         if (args[0] == "--conflict-playback") return PlaybackProbe.Run(args[1], args[1], conflictingImage: args[2]);
         if (args[0] == "--open-playback") return PlaybackProbe.Run(args[1], args[2], true);
         if (args[0] == "--selection-playback") return PlaybackProbe.Run(args[1], args[1],selectionJackets:args[2]);

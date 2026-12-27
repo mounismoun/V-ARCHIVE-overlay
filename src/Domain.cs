@@ -171,6 +171,7 @@ internal record Play
     [JsonIgnore] public bool JudgeClash { get; init; }
     [JsonIgnore] public bool Provisional { get; init; }
     [JsonIgnore] public bool Late { get; init; }
+    [JsonIgnore] public bool ShortResult { get; init; }
     public SideResult? Left { get; init; }
     public SideResult? Right { get; init; }
     public bool Ended { get; init; }

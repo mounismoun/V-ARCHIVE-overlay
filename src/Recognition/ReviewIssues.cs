@@ -3,8 +3,17 @@ namespace VTrack.Recognition;
 internal static class ReviewIssues
 {
     public const int Required = 3;
+    public const string EnterTip = "결과 화면에서 잠시 기다렸다가 Enter를 눌러 주세요.";
     public static string Explain(Play p)
     {
+        if (p.ShortResult && !p.Battle && !p.Conflict)
+        {
+            string field = p.Reason.Contains("레벨") ? "채보 레벨을" :
+                p.Breaks == null ? "BREAK 횟수를" : p.Mc == null ? "콤보를" : "기록을";
+            string detail = p.AwaitingReveal ? "결과 연출이 끝나기 전에 화면이 바뀌었습니다." :
+                $"{field} 확인하기 전에 리절트가 닫혔습니다.";
+            return $"{detail}\n{EnterTip}\n검토함에서 원본 재판독을 시도해 보세요.";
+        }
         if (p.AwaitingReveal)
             return "리절트 연출 완료를 확인하지 못했습니다. 아이템 창이 있으면 닫고 하단 조작 안내와 점수가 모두 나올 때까지 기다려 주세요.";
         if (p.Conflict) return $"{p.SongCheck}\n곡 이동이 끝난 뒤 확인하거나 설정에서 곡 DB·재킷을 갱신해 주세요.";

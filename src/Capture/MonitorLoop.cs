@@ -267,6 +267,7 @@ internal sealed class MonitorLoop : IDisposable
     long selectedAt;
     long unreadSince = -1;
     bool warned;
+    readonly FreestyleExit exit = new();
     ImageProof? panel;
     string? lastValues;
     bool mayHaveVisibleResult = true;
@@ -282,6 +283,7 @@ internal sealed class MonitorLoop : IDisposable
         var cfg = f.Config;
         if (previous?.Profile != cfg.Profile || lastGame != f.Game)
         {
+            exit.Reset();
             unreadSince = -1; warned = false;
             if (tracker.Flush() is { } pending) save(pending);
             tracker = new(); reader.Reset(); panel = null; lastValues = null;
@@ -294,6 +296,7 @@ internal sealed class MonitorLoop : IDisposable
         }
         if (revision != f.Generation || previous?.Gear != cfg.Gear)
         {
+            exit.Reset();
             unreadSince = -1; warned = false; nextFreestyleScan = 0;
             if (previous?.Gear != cfg.Gear) tracker.ResetLane();
             tracker.ResetVotes(); reader.Reset(); gears = new();
@@ -364,7 +367,10 @@ internal sealed class MonitorLoop : IDisposable
             actions.AddRange(tracker.Observe(layout,p,f.Ms));
         }
         if (layout.Kind != Screen.Round) { panel = null; lastValues = null; }
-        foreach (var p in actions) save(p);
+        bool shortResult = exit.Observe(layout,scan?.Result,tracker.Settled,f.Ms);
+        foreach (var p in actions)
+            save(shortResult && !p.Battle && !p.Trusted && !p.Conflict && p.StableReadings < ReviewIssues.Required
+                ? p with { ShortResult = true } : p);
         if (layout.IsResult || tracker.LastScreen == Screen.Freestyle && layout.Kind == Screen.Other)
         {
             mayHaveVisibleResult = true; awayVotes = 0; awaySince = -1;
@@ -381,6 +387,9 @@ internal sealed class MonitorLoop : IDisposable
             }
         }
         string? failure = null;
+        if (exit.ReturnedToMenu && actions.Count == 0 && tracker.Current == null)
+            failure = shortResult ? "결과를 읽기 전에 리절트가 닫혔습니다.\n" + ReviewIssues.EnterTip :
+                "결과 화면에서 곡명과 성적을 읽지 못했습니다. 점수와 하단 안내가 가려지지 않았는지 확인해 주세요.";
         if (layout.Kind == Screen.Freestyle && !tracker.Settled &&
             scan?.Result is { HasReading:true } or { Title:not null, Button:not null, Pattern:not null })
         {
@@ -396,9 +405,6 @@ internal sealed class MonitorLoop : IDisposable
         }
         else
         {
-            if (unreadSince >= 0 && !warned && layout.Kind == Screen.Select && tracker.Current == null &&
-                actions.Count == 0 && !tracker.Settled)
-                failure = "결과 화면이 사라지기 전에 곡명과 성적을 읽지 못했습니다. 다음에는 결과 연출이 끝나고 하단 확인 버튼이 보일 때까지 기다려 주세요.";
             unreadSince = -1; warned = false;
         }
         update(new Feed(f.Game,layout.Label,game.Width,game.Height,layout,

@@ -116,6 +116,8 @@ internal static partial class Program
             string tag = dark ? "-dark" : "-light";
             (dark ? w.Dark : w.Light).IsChecked = true;
             w.HomeTab.IsChecked = true; Render(root,folder,"history"+tag);
+            Check(w.ResultTip.IsVisible && w.ResultTip.Inlines.OfType<System.Windows.Documents.Run>()
+                .Any(run => run.Text.Contains(Recognition.ReviewIssues.EnterTip)),"home and overlay share the same advice");
             w.PlayFilter.Query.Text = "DIE IN";
             Check(w.PlayCount.Text == "6","history search");
             w.PlayFilter.ButtonBox.SelectedIndex = 1;
@@ -208,6 +210,12 @@ internal static partial class Program
         Check(overlay.MessagePanel.IsVisible && !overlay.RecordPanel.IsVisible,"diagnostic HUD");
         overlay.Height = overlay.Card.Height;
         Render((FrameworkElement)overlay.Content,folder,"diagnostic");
+        overlay.PopulateMessage("기록 인식 실패 · 검토함",Recognition.ReviewIssues.Explain(
+            incomplete with { Reason="레벨 확인 필요", ShortResult=true }));
+        overlay.Height = overlay.Card.Height;
+        Render((FrameworkElement)overlay.Content,folder,"early-exit");
+        Check(overlay.MessageBody.Text.Contains("Enter") && overlay.MessageBody.ActualHeight < 126,
+            "early exit advice fits HUD");
         overlay.Height = 184;
         overlay.Populate(s.Get(samples[^1].Id)!,"PlayerOne");
         Check(overlay.Scores.Visibility == Visibility.Visible && overlay.Card.Height == 184, "return to result HUD");

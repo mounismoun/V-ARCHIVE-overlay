@@ -16,7 +16,7 @@ internal static class PlaybackProbe
 {
     public static int Run(string result, string select, bool open = false, string? expectedNick = null, string? conflictingImage = null,
         string? animation = null, string? loading = null, string? selectionJackets = null, bool resultShortcut = false,
-        string? focusPlay = null)
+        string? focusPlay = null, bool earlyExit = false)
     {
         var app = new App { TestHost = true }; app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var source = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(focusPlay ?? loading ?? animation ?? result))) };
@@ -107,6 +107,15 @@ internal static class PlaybackProbe
                 }
             }, p =>
             {
+                if (earlyExit)
+                {
+                    if (!p.ShortResult || p.Trusted || !ReviewIssues.Explain(p).Contains("Enter"))
+                        throw new Exception("missing early exit advice");
+                    SaveCapture(p,true);
+                    Interlocked.Increment(ref saves);
+                    done.TrySetResult();
+                    return;
+                }
                 if (resultShortcut)
                 {
                     if (!p.Trusted) throw new Exception("unexpected review: " + p.Reason);
@@ -131,6 +140,17 @@ internal static class PlaybackProbe
             var monitor = Task.Run(() => loop.Run(cts.Token));
             try
             {
+                if (earlyExit)
+                {
+                    await onResult.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    source.Source = new BitmapImage(new Uri(Path.GetFullPath(select)));
+                    await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await Task.Delay(500);
+                    if (saves != 1 || store.Counts(0) != (0,1,0)) throw new Exception("unexpected review count");
+                    Console.WriteLine("PASS early exit advice, one review, no upload");
+                    exit = 0;
+                    return;
+                }
                 if (focusPlay != null)
                 {
                     async Task Wait(Func<bool> observed)
