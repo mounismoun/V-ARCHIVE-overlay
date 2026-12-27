@@ -79,6 +79,7 @@ public partial class MainWindow
             new Strip(day.Key.ToString("yyyy년 M월 d일"),ShowWhen(i == 0),cells))).ToList();
         ReplaceList(CaptureGrid,strips);
         ImageCount.Text = $"캡처 {photos.Count:N0}장";
+        ResetCaptures.Visibility = ShowWhen(AllImages.IsChecked != true || f != new Criteria());
         NoCaptures.Visibility = ShowWhen(photos.Count == 0);
     }
     void ImageOptions(object sender,RoutedEventArgs e) { if (ready) RefreshGallery(); }

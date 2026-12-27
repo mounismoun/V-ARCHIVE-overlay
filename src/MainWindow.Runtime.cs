@@ -50,7 +50,7 @@ public partial class MainWindow
             if (f.Width > 0 || f.Hwnd == 0)
                 ShowTrack(f.SelectedSong);
             result.Observe(f);
-            if (f.Width == 0 && f.Message.Contains("연결할 수 없")) ProblemMessage(f.Message);
+            if (f.Width == 0 && f.Message.Contains("연결할 수 없")) ProblemMessage(f.Message,"캡처 방식 확인");
             else if (f.Width > 0 && Problem.Text.StartsWith("게임 화면")) ProblemMessage("");
             if (f.DetectedNick is { } nick && preferences.ReadProfile && !editAccount)
             {
@@ -85,12 +85,13 @@ public partial class MainWindow
             Ui(() =>
             {
                 if (preferences.Profile != row.Play.Profile) return;
-                if (cfg.ShowOverlay && preferences.ShowOverlay && !editAccount)
+                if (!editAccount)
                 {
                     notice = null;
-                    result.Saved(row,Environment.TickCount64,preferences.OverlaySeconds);
+                    if (preferences.ShowOverlay) result.Saved(row,Environment.TickCount64,preferences.OverlaySeconds);
                     if (row.Status == States.Review && !row.Play.Late)
-                        ShowNotice("기록 인식 실패 · 검토함",Recognition.ReviewIssues.Explain(row.Play));
+                        ShowNotice("기록 인식 실패 · 검토함",Recognition.ReviewIssues.Explain(row.Play),play:row.Play);
+                    else if (row.Status != States.Review) HideNotice(this,new RoutedEventArgs());
                 }
                 if (warning != null) ProblemMessage(warning);
                 RefreshPlay(row.Play.Id); DrawOverlay();

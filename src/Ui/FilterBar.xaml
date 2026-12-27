@@ -6,12 +6,14 @@
     <TextBox Name="Query" Padding="34,4,32,4" TextChanged="SearchChanged" AutomationProperties.Name="곡명 또는 작곡가 검색"/>
     <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Margin="13,0" IsHitTestVisible="False" Foreground="{DynamicResource Muted}" FontSize="14"/>
     <TextBlock Name="Prompt" IsHitTestVisible="False" Text="곡명 또는 작곡가 검색" Margin="37,0,32,0" Foreground="{DynamicResource Muted}"/>
-    <Button Name="Clear" Style="{StaticResource Quiet}" Content="×" FontSize="17" HorizontalAlignment="Right" Width="29" Margin="2" Click="ClearSearch" Visibility="Collapsed" ToolTip="검색어 지우기"/>
+    <Button Name="Clear" Style="{StaticResource Quiet}" Content="×" Padding="0" FontSize="17" HorizontalAlignment="Right" Width="29" Margin="2" Click="ClearSearch" Visibility="Collapsed" ToolTip="검색어 지우기"/>
    </Grid>
    <ComboBox Name="ButtonBox" Grid.Column="1" Margin="8,0,0,0" SelectionChanged="Pick" AutomationProperties.Name="버튼"/>
    <ComboBox Name="Pattern" Grid.Column="2" Margin="8,0,0,0" SelectionChanged="Pick" AutomationProperties.Name="난이도"/>
    <ComboBox Name="Dlc" Grid.Column="3" Margin="8,0,0,0" SelectionChanged="Pick" AutomationProperties.Name="DLC"/>
-   <Button Name="Extra" Grid.Column="4" Margin="8,0,0,0" Click="Toggle" ToolTip="상세 필터" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Content="&#xE71C;"/>
+   <Button Name="Extra" Grid.Column="4" Margin="8,0,0,0" Click="Toggle" ToolTip="상세 필터" AutomationProperties.Name="상세 필터">
+    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE71C;"/><TextBlock Name="ActiveCount" FontWeight="SemiBold"/></StackPanel>
+   </Button>
   </Grid>
   <Grid Name="Advanced" Visibility="Collapsed" Margin="0,10,0,0">
    <Grid.ColumnDefinitions><ColumnDefinition Width="1.65*"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

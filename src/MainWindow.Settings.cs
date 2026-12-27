@@ -216,12 +216,35 @@ public partial class MainWindow
             Scale = (int)HudScale.Value, Opacity = (int)HudOpacity.Value, OverlaySeconds = durations[Duration.SelectedIndex]
         });
         SizeLabel.Text = $"{preferences.Scale}%"; AlphaLabel.Text = $"{preferences.Opacity}%";
-        if (!preferences.ShowOverlay) { ReleaseShortcut(); notice = null; result.Clear(); overlay.Hide(); }
+        if (!preferences.ShowOverlay) { notice = null; result.Clear(); overlay.Hide(); }
     }
     void ShowStorage()
     {
-        var items = store.Captures(preferences.Profile).Where(c => c.Length > 0).ToList();
+        ShowBackup();
+        DisplayStorage(store.Captures(preferences.Profile).Where(c => c.Length > 0).ToList());
+    }
+    List<CaptureItem> storedImages = [];
+    internal void DisplayStorage(List<CaptureItem> items)
+    {
+        storedImages = items;
+        static string Size(IEnumerable<CaptureItem> rows) => CaptureItem.Bytes(rows.Sum(i => i.Length));
+        ProtectedSize.Text = $"검토함 {Size(items.Where(i => i.Review))}    ·    보관함 {Size(items.Where(i => i.Pinned))}    ·    보호 용량 {Size(items.Where(i => i.Protected))} (중복 제외)";
+        PreviewStorage();
         StorageUsed.Text = $"{items.Count:N0}장    ·    {CaptureItem.Bytes(items.Sum(i => i.Length))} / {CaptureItem.Bytes(preferences.LimitMb * 1_000_000L)}";
+    }
+    void PreviewStorage()
+    {
+        if (!int.TryParse(LimitInput.Text,out int mb) || mb is < 500 or > 10000)
+            LimitPlan.Text = "500~10,000 MB 사이의 값을 입력해 주세요.";
+        else if (mb == preferences.LimitMb) LimitPlan.Text = "";
+        else
+        {
+            var plan = CleanupPlan.For(preferences.Profile,storedImages,mb * 1_000_000L);
+            LimitPlan.Text = !plan.Possible ? "보호 용량이 한도를 넘습니다. 먼저 검토를 마치거나 보관을 해제해 주세요." :
+                plan.Remove.Length == 0 ? "삭제할 캡처본이 없습니다." :
+                $"적용 시 오래된 캡처 {plan.Remove.Length:N0}장({CaptureItem.Bytes(plan.Freed)}) 삭제 예정 · 플레이 기록은 유지됩니다.";
+        }
+        LimitPlan.Visibility = ShowWhen(LimitPlan.Text.Length > 0);
     }
     void ResetLimit()
     {
@@ -229,6 +252,7 @@ public partial class MainWindow
         Limit.Value = preferences.LimitMb;
         LimitInput.Text = preferences.LimitMb.ToString();
         ApplyStorage.IsEnabled = false;
+        PreviewStorage();
         limitEdit = false;
     }
     void LimitTyped(object sender,TextChangedEventArgs e)
@@ -240,6 +264,7 @@ public partial class MainWindow
             Limit.Value = mb; ApplyStorage.IsEnabled = mb != preferences.LimitMb;
         }
         else ApplyStorage.IsEnabled = false;
+        PreviewStorage();
         limitEdit = false;
     }
     void LimitChanged(object sender,RoutedPropertyChangedEventArgs<double> e)
@@ -288,9 +313,29 @@ public partial class MainWindow
         try { Clipboard.SetText(store.CaptureFolder(preferences.Profile)); Notify("폴더 경로를 복사했습니다."); }
         catch { Notify("클립보드를 사용할 수 없습니다."); }
     }
+    string BackupPath => Path.Combine(store.Root,"Backups");
+    void ShowBackup()
+    {
+        try
+        {
+            var folder = new DirectoryInfo(BackupPath);
+            var last = folder.Exists ? folder.EnumerateFiles("backup-*.db").MaxBy(f => f.LastWriteTimeUtc) : null;
+            BackupState.Text = last == null ? "아직 백업하지 않았습니다." : $"최근 백업   {last.LastWriteTime:yyyy.MM.dd  HH:mm}";
+            BackupFolder.IsEnabled = folder.Exists;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            BackupState.Text = "백업 폴더를 확인할 수 없습니다.";
+        }
+    }
+    void OpenBackups(object sender,RoutedEventArgs e)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(BackupPath) { UseShellExecute = true })?.Dispose(); }
+        catch { Notify("백업 폴더를 열 수 없습니다."); }
+    }
     void Backup(object sender,RoutedEventArgs e)
     {
-        try { store.BackupDatabase(); Notify("기록 DB를 백업했습니다. 저장 위치는 " + Path.Combine(store.Root,"Backups") + " 입니다."); }
+        try { store.BackupDatabase(); ShowBackup(); Notify("기록 DB를 백업했습니다."); }
         catch { Notify("백업을 완료하지 못했습니다. 로컬 저장 공간을 확인해 주세요."); }
     }
     void Export(object sender,RoutedEventArgs e)

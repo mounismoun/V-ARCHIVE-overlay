@@ -1,3 +1,5 @@
+using System.Net.Http;
+using System.Text.Json;
 using Velopack;
 using Velopack.Sources;
 
@@ -8,12 +10,15 @@ internal interface IAppUpdates
     bool Installed { get; }
     Task<string?> Check(CancellationToken ct);
     Task Download(IProgress<int> progress, CancellationToken ct);
+    Task<string?> Notes(string version, CancellationToken ct);
     void Restart();
 }
 
 internal sealed class AppUpdates : IAppUpdates
 {
     internal const string PackageId = "VTrack.App";
+    // Set to the exact release version only when stored captures can benefit from new recognition logic.
+    internal const string? RecognitionRelease = null;
     internal static string Version => typeof(AppUpdates).Assembly.GetName().Version!.ToString(3);
     readonly UpdateManager manager;
     UpdateInfo? available;
@@ -43,6 +48,19 @@ internal sealed class AppUpdates : IAppUpdates
             throw new InvalidDataException("배포 패키지 정보를 확인할 수 없습니다.");
         available = next;
         return next.TargetFullRelease.Version.ToString();
+    }
+
+    static readonly HttpClient github = new() { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 512 * 1024 };
+
+    public async Task<string?> Notes(string version, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"https://api.github.com/repos/mounismoun/VTrack/releases/tags/v{Uri.EscapeDataString(version)}");
+        request.Headers.UserAgent.ParseAdd($"VTrack/{Version}");
+        using var response = await github.SendAsync(request,ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
+        return json.RootElement.GetProperty("body").GetString()?.Trim();
     }
 
     public async Task Download(IProgress<int> progress, CancellationToken ct)

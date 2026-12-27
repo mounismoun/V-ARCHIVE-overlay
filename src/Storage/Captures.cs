@@ -74,7 +74,7 @@ internal sealed partial class Store
         Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, Arguments = path == null ? $"\"{folder}\"" : $"/select,\"{path}\"" })?.Dispose();
         return selected == null || path != null;
     }
-    public List<CaptureItem> Captures(int profile, string? id = null)
+    public List<CaptureItem> Captures(int profile, string? id = null, bool reviewOnly = false)
     {
         lock (gate)
         {
@@ -84,8 +84,9 @@ internal sealed partial class Store
                 FROM captures c LEFT JOIN links x ON c.profile=x.profile AND c.hash=x.hash
                 LEFT JOIN plays p ON p.id=x.id AND p.profile=c.profile
                 WHERE c.profile=$0 AND ($2 IS NULL OR EXISTS(SELECT 1 FROM links l WHERE l.profile=c.profile AND l.hash=c.hash AND l.id=$2))
-                GROUP BY c.profile,c.hash ORDER BY c.ts DESC,c.file
-                """,profile, States.Review,id);
+                GROUP BY c.profile,c.hash HAVING ($3=0 OR MAX(CASE WHEN p.state=$1 THEN 1 ELSE 0 END)=1)
+                ORDER BY c.ts DESC,c.file
+                """,profile, States.Review,id,reviewOnly ? 1 : 0);
             using var r = query.ExecuteReader();
             while (r.Read())
             {

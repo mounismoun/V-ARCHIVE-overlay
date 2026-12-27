@@ -21,10 +21,11 @@ public partial class FilterBar : UserControl
         Fill(Pattern,"모든 난이도",Format.Patterns);
         Fill(Judge,"모든 판정",Format.Judges.Select(v => Format.Judge(v) + " 판정"));
         Fill(Mode,"모든 모드",["프리스타일","오픈 매치","팀 매치","래더","VS","대전"]);
-        Fill(Status,"모든 상태",[States.Posted,States.Unchanged,States.Pending,States.Checking,States.Manual,States.Error,States.Local,States.Review]);
+        Fill(Status,"모든 상태",[States.Posted,States.Unchanged,States.Pending,States.Checking,States.Manual,States.Error,States.Local]);
         Fill(Level,"모든 레벨",Enumerable.Range(1,15).Select(n => $"Lv. {n}"));
         mute = false;
     }
+    internal void IncludeReview() => Fill(Status,"모든 상태",Status.Items.Cast<string>().Skip(1).Append(States.Review));
     static void Fill(ComboBox c,string label,IEnumerable<string> items)
     {
         var old = c.SelectedItem;
@@ -37,6 +38,7 @@ public partial class FilterBar : UserControl
         catalog = data;
         Fill(Dlc,"모든 DLC",data.Songs.Select(s => s.PackName).Distinct().Order());
         Songs((SongBox.SelectedItem as Song)?.Title);
+        Notify(false);
         mute = false;
     }
     void Songs(int? title)
@@ -68,9 +70,10 @@ public partial class FilterBar : UserControl
         bool empty = Query.Text.Length == 0;
         Prompt.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         Clear.Visibility = !empty ? Visibility.Visible : Visibility.Collapsed;
-        var advanced = new[] { SongBox,Level,Judge,Mode,Status }.Any(b => b.SelectedIndex > 0);
-        Extra.SetResourceReference(ForegroundProperty,advanced ? "Accent" : "Ink");
-        Extra.SetResourceReference(BackgroundProperty,advanced ? "Tint" : "Bg");
+        var advanced = new[] { SongBox,Level,Judge,Mode,Status }.Count(b => b.SelectedIndex > 0);
+        ActiveCount.Text = advanced > 0 ? $"  {advanced}" : "";
+        Extra.SetResourceReference(ForegroundProperty,advanced > 0 ? "Accent" : "Ink");
+        Extra.SetResourceReference(BackgroundProperty,advanced > 0 ? "Tint" : "Bg");
         if (notify) Changed?.Invoke();
     }
 }

@@ -59,7 +59,13 @@
       <StackPanel Name="ReviewActions" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed">
        <TextBlock Name="ReviewTotal" Style="{StaticResource Hint}" Margin="0,0,15,0"/>
        <TextBlock Name="BatchStatus" Style="{StaticResource Hint}" Margin="0,0,15,0" Visibility="Collapsed"/>
-       <Button Name="RetryAll" Content="일괄 원본 재판독" Click="RereadAll" VerticalAlignment="Center"/>
+       <Button Name="RetryAll" Content="일괄 원본 재판독" Click="RereadAll" VerticalAlignment="Center">
+        <Button.Style>
+         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+          <Style.Triggers><DataTrigger Binding="{Binding Visibility,ElementName=RetryPrompt}" Value="Visible"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+         </Style>
+        </Button.Style>
+       </Button>
       </StackPanel>
       <StackPanel Name="GalleryActions" DockPanel.Dock="Right" Visibility="Collapsed" Orientation="Horizontal">
        <TextBlock Name="Usage" Style="{StaticResource Hint}" Margin="0,0,15,0"/>
@@ -71,9 +77,24 @@
        <DockPanel>
         <Button DockPanel.Dock="Right" Name="InstallUpdate" Click="InstallClicked" Style="{StaticResource Primary}" Content="업데이트 후 재시작"/>
         <Button DockPanel.Dock="Right" Name="Later" Click="UpdateLater" Content="나중에" Style="{StaticResource Quiet}" Margin="8,0"/>
+        <Button DockPanel.Dock="Right" Name="OfferNotes" Click="ShowNotes" Content="변경 사항 보기" Style="{StaticResource Quiet}"/>
         <TextBlock Name="UpdateMessage" TextWrapping="Wrap" VerticalAlignment="Center"/>
        </DockPanel>
       </Border>
+     <Border Name="RetryPrompt" Margin="0,0,0,12" CornerRadius="5" Background="{DynamicResource Tint}" Padding="12,6" Visibility="Collapsed">
+      <DockPanel>
+       <Button DockPanel.Dock="Right" Name="DismissRetry" Click="DismissPrompt" Content="닫기" Style="{StaticResource Quiet}"/>
+       <Button DockPanel.Dock="Right" Name="StartRetry" Click="PromptRetry" Content="일괄 원본 재판독" Margin="8,0"/>
+       <TextBlock Name="RetryMessage" TextWrapping="Wrap" VerticalAlignment="Center"/>
+      </DockPanel>
+     </Border>
+     <Border Name="NoticeBar" Margin="0,0,0,12" CornerRadius="5" Background="{DynamicResource Nav}" Padding="12,6" Visibility="Collapsed">
+      <DockPanel>
+       <Button DockPanel.Dock="Right" Name="DismissNotice" Click="HideNotice" Content="닫기" Style="{StaticResource Quiet}"/>
+       <Button DockPanel.Dock="Right" Name="NoticeAction" Click="ResolveIssue" Margin="8,0"/>
+       <TextBlock Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center"/>
+      </DockPanel>
+     </Border>
      <Border Name="ProblemBar" Margin="0,0,0,14" CornerRadius="5" Background="{DynamicResource Nav}" Padding="12,7" Visibility="Collapsed">
       <DockPanel><Button DockPanel.Dock="Right" Name="Fix" Click="FixProblem" Content="설정 열기" Style="{StaticResource Quiet}"/><TextBlock Name="Problem" TextWrapping="Wrap"/></DockPanel>
      </Border>
@@ -123,7 +144,10 @@
          </Border>
         </DataTemplate></ListBox.ItemTemplate>
        </ListBox>
-       <TextBlock Name="NoHistory" Grid.Row="3" HorizontalAlignment="Center" TextAlignment="Center" LineHeight="26" Style="{StaticResource Hint}"/>
+       <StackPanel VerticalAlignment="Center" Grid.Row="3" HorizontalAlignment="Center" Visibility="{Binding Visibility, ElementName=NoHistory}">
+        <TextBlock Name="NoHistory" HorizontalAlignment="Center" TextAlignment="Center" LineHeight="26" Style="{StaticResource Hint}"/>
+        <Button Name="ResetHistory" Content="필터 초기화" Click="ResetEmpty" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+       </StackPanel>
       </Grid>
       <Grid Name="Growth" Visibility="Collapsed">
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -156,7 +180,10 @@
         </DockPanel>
        </Border>
        <TextBlock Name="TrendStats" Grid.Row="4" Style="{StaticResource Hint}" Margin="0,9,0,0"/>
-       <TextBlock Grid.Row="2" Name="NoTrend" HorizontalAlignment="Center" TextAlignment="Center" LineHeight="26" Style="{StaticResource Hint}"/>
+       <StackPanel VerticalAlignment="Center" Grid.Row="2" HorizontalAlignment="Center" Visibility="{Binding Visibility, ElementName=NoTrend}">
+        <TextBlock Name="NoTrend" HorizontalAlignment="Center" TextAlignment="Center" LineHeight="26" Style="{StaticResource Hint}"/>
+        <Button Name="ResetTrend" Content="필터 초기화" Click="ResetEmpty" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+       </StackPanel>
       </Grid>
       <Grid Name="Reviews" Visibility="Collapsed">
        <Grid Name="ReviewPanel">
@@ -179,6 +206,7 @@
           <StackPanel Margin="0,0,6,0">
            <TextBlock Style="{StaticResource PanelTitle}" Text="인식하지 못한 항목"/>
            <TextBlock Style="{StaticResource Hint}" Name="ReviewReason" Margin="0,9,0,12" TextWrapping="Wrap"/>
+           <StackPanel Name="CorrectionFields">
            <Grid>
             <TextBox Name="CorrectionSearch" TextChanged="FilterCorrection" ToolTip="곡명 또는 작곡가 검색" AutomationProperties.Name="검토할 곡 검색"/>
             <TextBlock IsHitTestVisible="False" Margin="12,0" Text="곡명 또는 작곡가 검색" Foreground="{DynamicResource Muted}">
@@ -197,9 +225,11 @@
             </DataTemplate></ListBox.ItemTemplate>
            </ListBox>
            <ComboBox Name="ChartChoice" Margin="0,7,0,0" SelectionChanged="CheckCorrection" AutomationProperties.Name="실제 채보 선택"/>
+           </StackPanel>
            <Border Style="{StaticResource Rule}"><TextBlock Name="ReadOnlyScore" TextWrapping="Wrap" LineHeight="24"/></Border>
            <TextBlock Name="ReviewAdvice" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,11,0,10"/>
            <StackPanel Name="ReviewEdits">
+            <Button Name="ReviewAction" Click="ResolveIssue" Margin="0,0,0,6" Visibility="Collapsed"/>
             <Button Name="ConfirmLocal" Content="로컬에 저장" Style="{StaticResource Primary}" Click="SaveCorrection"/>
             <UniformGrid Columns="2" Margin="0,5,0,0">
              <Button Name="RetryScan" Style="{StaticResource Quiet}" Content="원본 재판독" Click="Reread"/>
@@ -265,7 +295,10 @@
          </StackPanel>
         </DataTemplate></ListBox.ItemTemplate>
        </ListBox>
-       <TextBlock Grid.Row="2" Name="NoCaptures" HorizontalAlignment="Center" Text="표시할 캡처본이 없습니다." Style="{StaticResource Hint}"/>
+       <StackPanel VerticalAlignment="Center" Grid.Row="2" HorizontalAlignment="Center" Visibility="{Binding Visibility, ElementName=NoCaptures}">
+        <TextBlock Name="NoCaptures" HorizontalAlignment="Center" Text="표시할 캡처본이 없습니다." Style="{StaticResource Hint}"/>
+        <Button Name="ResetCaptures" Content="필터 초기화" Click="ResetEmpty" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+       </StackPanel>
       </Grid>
       <ScrollViewer Name="Settings" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
        <StackPanel Margin="0,0,12,0">
@@ -307,7 +340,7 @@
            <Button DockPanel.Dock="Right" Name="ShortcutButton" MinWidth="100" Click="EditShortcut" LostKeyboardFocus="CancelShortcut" AutomationProperties.Name="기록 전송 단축키"/>
            <TextBlock Text="기록 전송 단축키" FontWeight="SemiBold" VerticalAlignment="Center"/>
           </DockPanel>
-          <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,10" Text="프리스타일 선곡·결과와 일반 오픈 매치·팀 매치 결과에서 V-ARCHIVE에 전송합니다. 게임 오버레이가 켜져 있어야 합니다."/>
+          <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,10" Text="프리스타일 선곡·결과와 일반 오픈 매치·팀 매치 결과에서 V-ARCHIVE에 전송합니다. 오버레이를 꺼도 단축키가 작동하며 전송 결과는 앱에서 확인할 수 있습니다."/>
           <DockPanel>
            <Button Name="MoreSettings" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="ShowOptions" Content="상세 설정  ›"/>
            <TextBlock Text="위치 및 화면 보정"/>
@@ -344,29 +377,36 @@
            <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="경로 복사" Click="CopyFolder"/>
            <StackPanel><TextBlock Text="캡처본" FontWeight="SemiBold"/><TextBlock Name="StorageUsed" Style="{StaticResource Hint}" Margin="0,3,0,0"/></StackPanel>
           </DockPanel>
+          <TextBlock Name="ProtectedSize" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,5,0,0"/>
           <Border Style="{StaticResource Rule}">
            <DockPanel>
             <Button DockPanel.Dock="Right" Name="ApplyStorage" Content="적용" Click="SetLimit" Margin="8,0,0,0"/>
             <TextBlock DockPanel.Dock="Right" Text="MB" Style="{StaticResource Hint}" Margin="6,0,0,0"/>
             <TextBox DockPanel.Dock="Right" Name="LimitInput" Width="73" TextAlignment="Right" MaxLength="5" TextChanged="LimitTyped" KeyDown="LimitKey" AutomationProperties.Name="최대 저장 용량 MB"/>
             <TextBlock DockPanel.Dock="Right" Text="10 GB" Style="{StaticResource Hint}" Margin="9,0,14,0"/>
-            <StackPanel Margin="0,0,24,0"><TextBlock Text="최대 저장 용량" FontWeight="SemiBold"/><TextBlock Text="검토 중인 원본은 유지합니다." Style="{StaticResource Hint}" Margin="0,3,0,0"/></StackPanel>
+            <StackPanel Margin="0,0,24,0"><TextBlock Text="최대 저장 용량" FontWeight="SemiBold"/><TextBlock Text="검토함과 보관함은 유지합니다." Style="{StaticResource Hint}" Margin="0,3,0,0"/></StackPanel>
             <TextBlock Text="500 MB" Style="{StaticResource Hint}" Margin="0,0,9,0"/>
             <Slider Name="Limit" VerticalAlignment="Center" Minimum="500" Maximum="10000" SmallChange="1" LargeChange="100" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="LimitChanged" AutomationProperties.Name="최대 저장 용량"/>
            </DockPanel>
           </Border>
+          <TextBlock Name="LimitPlan" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{DynamicResource Accent}"/>
           <DockPanel Margin="0,14,0,0">
            <Button DockPanel.Dock="Right" Click="Export" Content="기록 내보내기" Margin="8,0,0,0"/>
-           <Button DockPanel.Dock="Right" Click="Backup" Content="DB 백업" Margin="8,0,0,0"/>
            <Button DockPanel.Dock="Right" Name="RefreshCatalog" Click="RefreshSongs" Content="곡 DB·재킷 갱신"/>
            <StackPanel><TextBlock Text="곡 목록과 플레이 기록" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Name="CatalogState" Margin="0,3,0,0" TextWrapping="Wrap"/></StackPanel>
+          </DockPanel>
+          <DockPanel Margin="0,18,0,0">
+           <Button Name="MakeBackup" DockPanel.Dock="Right" Click="Backup" Content="DB 백업" Margin="8,0,0,0"/>
+           <Button Name="BackupFolder" DockPanel.Dock="Right" Click="OpenBackups" Content="백업 폴더 열기" Style="{StaticResource Quiet}"/>
+           <StackPanel><TextBlock Text="기록 DB 백업" FontWeight="SemiBold"/><TextBlock Name="BackupState" Style="{StaticResource Hint}" Margin="0,3,0,0"/></StackPanel>
           </DockPanel>
          </StackPanel>
         </DockPanel>
         <Border Style="{StaticResource Rule}" Margin="0,24,0,0">
          <DockPanel>
           <TextBlock Style="{StaticResource SettingName}" Text="프로그램 정보"/>
-          <Button DockPanel.Dock="Right" Name="CheckUpdate" Content="업데이트 확인" Click="CheckClicked" Margin="10,0,0,0"/>
+          <Button DockPanel.Dock="Right" Name="CheckUpdate" VerticalAlignment="Center" Content="업데이트 확인" Click="CheckClicked" Margin="10,0,0,0"/>
+          <Button DockPanel.Dock="Right" Name="CurrentNotes" VerticalAlignment="Center" Content="변경 사항 보기" Click="ShowNotes" Style="{StaticResource Quiet}"/>
           <StackPanel>
            <TextBlock Name="AppVersion" FontWeight="SemiBold"/>
            <TextBlock Name="UpdateState" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,0"/>
@@ -436,10 +476,23 @@
       <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0" LineHeight="21" TextWrapping="Wrap" Text="공식 클라이언트의 account.txt를 선택하세요. 인증 정보는 이 PC에서 보호되며, 원본 파일은 다시 읽지 않습니다."/>
       <TextBlock Name="SetupError" TextWrapping="Wrap" Foreground="{DynamicResource Danger}" Margin="0,13,0,0" Visibility="Collapsed"/>
       <Button Style="{StaticResource Primary}" Name="Connect" Content="연결하고 시작하기" Margin="0,23,0,0" IsDefault="True" Click="ConnectAccount"/>
-      <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" LineHeight="21" Margin="0,10,0,0" Text="플레이 화면은 이 PC에만 저장되며, 최고 기록을 갱신하면 V-ARCHIVE에 자동으로 등록됩니다."/>
+      <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" LineHeight="21" Margin="0,10,0,0" Text="플레이 화면은 이 PC에만 저장됩니다.&#x0a;인식된 본인의 기록은 V-ARCHIVE에 자동으로 전송됩니다."/>
       <Button Name="CancelSetup" Content="취소" Style="{StaticResource Quiet}" Click="BackToAccount" Margin="0,12,0,0" Visibility="Collapsed"/>
      </StackPanel>
     </ScrollViewer>
+   </Grid>
+   <Grid Name="NotesPanel" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle" Background="#850B0B10" Visibility="Collapsed">
+    <Border Style="{StaticResource Modal}" Width="610">
+     <StackPanel>
+      <DockPanel Margin="0,0,0,16">
+       <Button DockPanel.Dock="Right" Name="NotesClose" Content="닫기" Style="{StaticResource Quiet}" Click="HideNotes"/>
+       <TextBlock Name="NotesTitle" Style="{StaticResource PanelTitle}"/>
+      </DockPanel>
+      <ScrollViewer Name="NotesScroll" MaxHeight="390" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+       <TextBlock Name="NotesBody" TextWrapping="Wrap" LineHeight="26" Margin="0,0,8,0"/>
+      </ScrollViewer>
+     </StackPanel>
+    </Border>
    </Grid>
    <Grid Name="Details" Background="#850B0B10" Visibility="Collapsed" MouseLeftButtonDown="ShadeClick">
     <Border Background="{DynamicResource Bg}" Padding="12,6" CornerRadius="5" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="34,9">

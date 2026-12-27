@@ -132,6 +132,18 @@ internal sealed partial class Store : IDisposable
         }
     }
     public Preferences Profile(int id) { lock (gate) return Read<Preferences>($"profile/{id}") ?? new Preferences { UserNo = id }; }
+    public bool RecordVersion(int profile,string version)
+    {
+        lock (gate)
+        {
+            string key = $"lastVersion/{profile}";
+            string? last = Read<string>(key);
+            if (last == version) return false;
+            if (Version.TryParse(last,out var previous) && previous >= Version.Parse(version)) return false;
+            Write(key,version);
+            return true;
+        }
+    }
     public bool Dark
     {
         get { lock (gate) return Read<string>("theme") == "dark"; }

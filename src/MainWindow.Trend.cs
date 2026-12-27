@@ -31,6 +31,7 @@ public partial class MainWindow
         var track = Tracks.SelectedItem as Row;
         bool available = track != null;
         NoTrend.Visibility = ShowWhen(!available);
+        ResetTrend.Visibility = ShowWhen(periods[1] != 0 || TrendFilter.Values != new Criteria());
         NoTrend.Text = history.Count == 0 ? "한 곡을 플레이하면 첫 번째 점이 생깁니다.\nV-ARCHIVE에서 받은 최고 기록은 플레이 횟수에 포함되지 않습니다." :
             "선택한 조건에 맞는 로컬 기록이 없습니다.";
         ChartBorder.Visibility = TrendHeader.Visibility = SelectedPlay.Visibility = TrendStats.Visibility = ShowWhen(available);

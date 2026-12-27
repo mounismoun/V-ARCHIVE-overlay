@@ -70,6 +70,7 @@ public partial class MainWindow : Window
         toastTimer.Tick += (_,_) => { Toast.Visibility = Visibility.Collapsed; toastTimer.Stop(); };
         refreshTimer.Tick += (_,_) => { if (page < 2 && periods[page] > 0) FilterPage(); };
         InitSettings();
+        ImageFilter.IncludeReview();
         PlayFilter.Changed += RefreshHistory;
         TrendFilter.Changed += RefreshTrend;
         ImageFilter.Changed += RefreshGallery;
@@ -115,6 +116,7 @@ public partial class MainWindow : Window
     }
     void ProblemMessage(string message,string action = "설정 열기")
     {
+        if (message.StartsWith("게임 화면") && store.NeedsKey(preferences.Profile)) return;
         Problem.Text = message;
         ProblemBar.Visibility = ShowWhen(message.Length > 0);
         Fix.Content = action;
@@ -122,10 +124,16 @@ public partial class MainWindow : Window
     void FixProblem(object sender,RoutedEventArgs e)
     {
         if (store.NeedsKey(preferences.Profile)) ReplaceAccount(sender,e);
-        else SettingsTab.IsChecked = true;
+        else if (Problem.Text.StartsWith("게임 화면")) GoToSetting(CaptureMethod);
+        else GoToSetting(LimitInput);
     }
     void Keys(object sender,KeyEventArgs e)
     {
+        if (NotesPanel.IsVisible)
+        {
+            if (e.Key == Key.Escape) { HideNotes(sender,e); e.Handled = true; }
+            return;
+        }
         if (editingKey) { CaptureShortcut(e); return; }
         if (Viewer.IsVisible)
         {
@@ -154,7 +162,9 @@ public partial class MainWindow : Window
         Connect.IsDefault = false;
         editAccount = false;
         ApplySettings();
+        NoticeBar.Visibility = RetryPrompt.Visibility = Visibility.Collapsed;
         Reload();
+        CheckReviewPrompt(AppUpdates.Version,AppUpdates.RecognitionRelease);
         HomeTab.IsChecked = true;
         if (store.NeedsKey(preferences.Profile)) ProblemMessage("인증 파일을 다시 선택해 주세요.","파일 교체");
     }
@@ -174,6 +184,22 @@ public partial class MainWindow : Window
             switching = false;
         }
         FilterPage();
+    }
+    void ResetEmpty(object sender,RoutedEventArgs e)
+    {
+        if (page == 3)
+        {
+            ImageFilter.Reset(false);
+            AllImages.IsChecked = true;
+            RefreshGallery();
+        }
+        else if (page <= 1)
+        {
+            if (page == 0) group = null;
+            (page == 0 ? PlayFilter : TrendFilter).Reset(false);
+            periods[page] = 0;
+            Navigate(page == 0 ? HomeTab : GrowthTab,e);
+        }
     }
     void PeriodChanged(object sender,RoutedEventArgs e)
     {
@@ -222,6 +248,7 @@ public partial class MainWindow : Window
     }
     void DisplayLedger()
     {
+        if (RetryPrompt.Visibility == Visibility.Visible) RefreshPrompt();
         ReviewCount.Text = inbox.Count > 0 ? inbox.Count.ToString() : "";
         ReviewTotal.Text = $"확인할 기록 {inbox.Count:N0}건";
         if (detail != null && Details.IsVisible && history.Find(r => r.Play.Id == detail.Play.Id) is { } row) ShowDetails(row);
@@ -264,6 +291,7 @@ public partial class MainWindow : Window
             if (selected != null) HistoryList.SelectedItem = items.Find(r => r.Play.Id == selected);
         }
         NoHistory.Visibility = ShowWhen(items.Count == 0);
+        ResetHistory.Visibility = ShowWhen(periods[0] != 0 || group != null || PlayFilter.Values != new Criteria());
         NoHistory.Text = history.Count == 0 ? "아직 이 PC에 저장된 플레이가 없습니다.\nVTrack을 켜 두고 DJMAX에서 한 곡을 플레이해 보세요." : "선택한 조건에 맞는 플레이가 없습니다.";
     }
     void SortHistory(object sender,RoutedEventArgs e)

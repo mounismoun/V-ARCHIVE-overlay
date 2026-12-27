@@ -26,17 +26,47 @@ public partial class MainWindow
     CancellationTokenSource? batchRetry;
     volatile bool manualRetry;
     static bool RetryCandidate(Row r) => r.Play.Source == "live" && !r.Play.Reviewed;
+    HashSet<string> retryIds = [];
+    void RefreshRetryIds()
+    {
+        retryIds.Clear();
+        if (!inbox.Any(RetryCandidate)) return;
+        var sources = store.Captures(preferences.Profile,reviewOnly:true)
+            .Where(i => i.Length > 0).SelectMany(i => i.PlayIds.Select(id => (id,i.Kind))).ToHashSet();
+        foreach (var row in inbox.Where(RetryCandidate))
+            if (sources.Contains((row.Play.Id,row.Play.Round == null ? "result" : "panel")))
+                retryIds.Add(row.Play.Id);
+    }
+    internal void CheckReviewPrompt(string version,string? recognitionRelease)
+    {
+        if (store.RecordVersion(preferences.Profile,version) && version == recognitionRelease && inbox.Count > 0)
+            RefreshPrompt();
+    }
+    void RefreshPrompt()
+    {
+        RefreshRetryIds();
+        RetryPrompt.Visibility = ShowWhen(retryIds.Count > 0 && !manualRetry);
+        RetryMessage.Text = $"검토함에 미확인 기록이 {inbox.Count:N0}건 있습니다. 인식 기능이 개선된 경우 재판독을 시도해 보세요.";
+    }
+    void DismissPrompt(object sender,RoutedEventArgs e) => RetryPrompt.Visibility = Visibility.Collapsed;
+    void PromptRetry(object sender,RoutedEventArgs e)
+    {
+        if (manualRetry) return;
+        ReviewTab.IsChecked = true;
+        RereadAll(sender,e);
+    }
     void UpdateReviewButtons()
     {
-        ReviewEdits.IsEnabled = !manualRetry;
+        StartRetry.IsEnabled = ReviewEdits.IsEnabled = !manualRetry;
         RetryAll.Content = batchRetry == null ? "일괄 원본 재판독" : "중지";
         RetryAll.IsEnabled = batchRetry != null ? !batchRetry.IsCancellationRequested :
-            !manualRetry && inbox.Any(RetryCandidate);
+            !manualRetry && retryIds.Count > 0;
         ReviewTotal.Visibility = ShowWhen(batchRetry == null);
     }
     void FillReviews()
     {
         if (!ready) return;
+        RefreshRetryIds();
         UpdateReviewButtons();
         ReviewPanel.Visibility = ShowWhen(inbox.Count > 0);
         NoReviews.Visibility = ShowWhen(inbox.Count == 0);
@@ -57,6 +87,7 @@ public partial class MainWindow
         proofIndex = 0;
         DisplayProof();
         var p = r.Play;
+        SetAction(ReviewAction,NextStep(ReviewReason.Text,p));
         ReadOnlyScore.Text = $"{p.ChartLabel}\n정확도    {r.Rate}       {r.Combo}" + (p.Raw != null ? $"\n원점수    {p.Raw:N0}" : "");
         CorrectionSearch.Clear();
         CorrectionSearch.ToolTip = "곡명 또는 작곡가 검색";
@@ -70,7 +101,7 @@ public partial class MainWindow
         NoProof.Visibility = ShowWhen(ReviewPicture.Source == null);
         NextProof.Visibility = ShowWhen(reviewImages.Count > 1);
         ReviewOriginal.IsEnabled = image != null && image.Length > 0;
-        RetryScan.IsEnabled = RetryCandidate(r) && reviewImages.Count > 0;
+        RetryScan.IsEnabled = RetryCandidate(r) && reviewImages.Any(i => i.Kind == (r.Play.Round == null ? "result" : "panel"));
         ReviewTime.Text = $"{r.Date:MM.dd   HH:mm}    ·    {r.Mode}" + (image == null ? "" : $"    ·    {image.Label}");
     }
     void SwapProof(object sender,RoutedEventArgs e)
@@ -111,16 +142,18 @@ public partial class MainWindow
     {
         if (!ready || currentReview == null) return;
         var p = currentReview.Play;
-        bool enough = p.Rate.HasValue && p.Mc.HasValue && p.Ended && p.Judge != null &&
-            (!p.Battle || p.Side > 0 && p.IdentitySeen && (p.OpenMatch || p.ResultsMatched)) && !(p.Mc == true && p.Breaks > 0) && (p.Rate != 10000 || p.Mc == true);
+        bool enough = p.Rate is >= 0 and <= 10000 && p.Breaks is not < 0 && p.Mc.HasValue && p.Ended && Format.Judges.Contains(p.Judge) &&
+            (!p.Battle || p.Side is 1 or 2 && p.IdentitySeen && (p.OpenMatch || p.ResultsMatched && p.Round is >= 1 and <= 9)) && !(p.Mc == true && p.Breaks > 0) && (p.Rate != 10000 || p.Mc == true);
+        CorrectionFields.Visibility = ConfirmLocal.Visibility = ShowWhen(enough);
         ConfirmLocal.IsEnabled = enough && Choices.SelectedItem != null && ChartChoice.SelectedItem != null;
         ReviewAdvice.Text = enough ? "곡과 채보를 선택하면 이 PC에만 저장됩니다." :
-            p.Mc == null && !p.Battle ? "콤보 여부가 확인되지 않아 곡을 선택해도 저장할 수 없습니다." :
-            "기록을 확정할 수 없어 캡처만 보관합니다.";
+            !RetryScan.IsEnabled ? "저장에 필요한 정보와 재판독할 원본이 없습니다." :
+            p.AwaitingReveal || p.ShortResult || ReviewReason.Text.Contains("연출 완료") ? ReviewIssues.EnterTip :
+            "곡을 선택해도 기록을 확정할 수 없습니다. 원본을 다시 읽거나 검토함에 보관해 주세요.";
     }
     void SaveCorrection(object sender,RoutedEventArgs e)
     {
-        if (currentReview == null || Choices.SelectedItem is not Option option || ChartChoice.SelectedItem is not PatternOption choice) return;
+        if (!ConfirmLocal.IsEnabled || currentReview == null || Choices.SelectedItem is not Option option || ChartChoice.SelectedItem is not PatternOption choice) return;
         try
         {
             if (store.Correct(currentReview.Play.Id,preferences.Profile,catalog,option.Song,choice.Button,choice.Pattern) != null)
@@ -166,10 +199,13 @@ public partial class MainWindow
             return;
         }
         if (manualRetry) return;
-        var targets = inbox.Where(RetryCandidate).Reverse().Select(r => r.Play.Id).ToArray();
+        RefreshRetryIds();
+        UpdateReviewButtons();
+        var targets = inbox.Where(r => retryIds.Contains(r.Play.Id)).Reverse().Select(r => r.Play.Id).ToArray();
         if (targets.Length == 0 || !Confirm($"검토함 {targets.Length:N0}건의 원본을 다시 읽을까요?\n\n" +
             "검증을 통과한 기록은 V-ARCHIVE에 자동으로 전송됩니다. 원본이 없거나 확인이 필요한 기록은 검토함에 남습니다.\n\n" +
             "중지해도 이미 등록을 요청한 기록은 유지됩니다.")) return;
+        DismissPrompt(sender,e);
         await RunReviewBatch(targets);
     }
     internal async Task RunReviewBatch(string[] targets)

@@ -80,7 +80,7 @@ public partial class MainWindow
         var cfg = preferences;
         long now = Environment.TickCount64;
         if (lastFeed is { ShortcutScreen:true }) lastShortcutScreen = now;
-        if (editingKey || editAccount || !cfg.ShowOverlay || cfg.Profile <= 0 ||
+        if (editingKey || editAccount || cfg.Profile <= 0 ||
             lastFeed is not { } feed || feed.Hwnd == 0 || Desktop.GetForegroundWindow() != feed.Hwnd ||
             !CanBind(feed,cfg.SelectionKey,now-lastShortcutScreen))
         {
@@ -100,7 +100,7 @@ public partial class MainWindow
     {
         if (!Desktop.IsSelectionKey(msg,wParam) || !registered) return IntPtr.Zero;
         handled = true;
-        if (!closing && !editAccount && preferences.ShowOverlay && lastFeed is { } f &&
+        if (!closing && !editAccount && lastFeed is { } f &&
             f.Hwnd == Desktop.GetForegroundWindow())
         {
             if (sendingSelection?.IsCompleted == false)
@@ -123,6 +123,7 @@ public partial class MainWindow
                 var saved = store.Get(score.ResultId!);
                 if (saved != null && saved.Play.Profile == cfg.Profile && ResultStatus.Allowed(saved))
                 {
+                    AppNotice("이미 인식한 결과",score.Detail + " · " + saved.Status);
                     notice = null;
                     result.Saved(saved,Environment.TickCount64,preferences.OverlaySeconds);
                     DrawOverlay();
@@ -139,7 +140,7 @@ public partial class MainWindow
             bool updated;
             try
             {
-                if (cfg.Profile != preferences.Profile || !preferences.ShowOverlay || editAccount ||
+                if (cfg.Profile != preferences.Profile || editAccount ||
                     Desktop.GetForegroundWindow() != frame.Hwnd || score.ResultId != null && cfg.GameNick != preferences.GameNick)
                     throw new InvalidDataException("게임 창이나 설정이 변경되어 등록을 취소했습니다.");
                 ShowNotice("V-ARCHIVE 전송 중",score.Detail,30);
@@ -156,9 +157,11 @@ public partial class MainWindow
         }
     }
 
-    void ShowNotice(string title,string text,int seconds = 8,bool resultOnly = false)
+    internal void ShowNotice(string title,string text,int seconds = 8,bool resultOnly = false,Play? play = null)
     {
-        if (!preferences.ShowOverlay || editAccount || closing) return;
+        if (editAccount || closing) return;
+        AppNotice(title,text,play);
+        if (!preferences.ShowOverlay) return;
         notice = new(preferences.Profile,title,text,Environment.TickCount64 + seconds*1000L,resultOnly);
         DrawOverlay();
     }
