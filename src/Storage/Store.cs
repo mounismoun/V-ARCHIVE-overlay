@@ -270,6 +270,7 @@ internal sealed partial class Store : IDisposable
             bool visible = visibleResult && !replaceReview && p.Source == "live" && p.Round == null;
             string visibleKey = $"visible/{p.Profile}";
             string identity = $"{p.OpenMatch}/{p.Title}/{p.Button}/{p.Pattern}/{p.Rate}/{p.Raw}/{p.Left?.Raw}/{p.Right?.Raw}";
+            if (p.MatchMode == "team") identity = "team/" + identity;
             if (visible && Read<string>(visibleKey) == identity) return null;
             string? round = p.MatchId != null && p.Round != null ? $"{p.MatchId}/{p.Round}/{p.Attempt}" : null;
             var existing = Get(p.Id);

@@ -1,7 +1,7 @@
 using OpenCvSharp;
 namespace VTrack.Recognition;
 
-internal enum Screen { Other, Freestyle, Round, Select, OpenDuel, OpenGroup, MatchResult, Loading }
+internal enum Screen { Other, Freestyle, Round, Select, OpenDuel, OpenGroup, MatchResult, Loading, Team }
 internal readonly record struct Layout(Screen Kind, Rect Frame, int Gear, int Edge = 0)
 {
     // A pinned HUD position is not evidence that a new song has started.
@@ -15,11 +15,12 @@ internal readonly record struct Layout(Screen Kind, Rect Frame, int Gear, int Ed
         if (side) left -= Edge;
         return new Rect(left, top, Math.Max(1, (int)Math.Round(sx * w)), Math.Max(1, (int)Math.Round(sy * h)));
     }
-    public bool IsResult => Kind is Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup or Screen.MatchResult;
-    public string Label => Kind switch { Screen.Freestyle => "프리스타일 결과", Screen.Round => "래더 · VS", Screen.Select => "선곡", Screen.Loading => "곡 로딩", Screen.OpenDuel => "오픈 매치 · 2인", Screen.OpenGroup => "오픈 매치 · 다인", Screen.MatchResult => "래더 · VS 결과", _ => "결과 대기" };
+    public static bool SingleResult(Screen kind) => kind is Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup or Screen.Team;
+    public bool IsResult => SingleResult(Kind) || Kind == Screen.MatchResult;
+    public string Label => Kind switch { Screen.Freestyle => "프리스타일 결과", Screen.Round => "래더 · VS", Screen.Select => "선곡", Screen.Loading => "곡 로딩", Screen.OpenDuel => "오픈 매치 · 2인", Screen.OpenGroup => "오픈 매치 · 다인", Screen.Team => "팀 매치 결과", Screen.MatchResult => "래더 · VS 결과", _ => "결과 대기" };
 }
 
-internal static class LayoutFinder
+internal static partial class LayoutFinder
 {
     public static Layout Find(Mat img, int gear = 0)
     {
@@ -30,6 +31,7 @@ internal static class LayoutFinder
             foreach (var r in Frames(img))
             {
                 if (Selection(img, r)) return r with { Kind = Screen.Select };
+                if (TeamBoard(img, r)) return r with { Kind = Screen.Team };
                 if (ScorePanel(img, r, 626) && ScorePanel(img, r, 1933))
                     return r with { Kind = Screen.OpenDuel };
                 if (ScorePanel(img, r, 490) && HasEdges(img, r.Field(1070, 152, 420, 85))

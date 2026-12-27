@@ -37,6 +37,7 @@ internal static partial class Program
         if (args[0] == "--menu-playback") return PlaybackProbe.Run(args[2], args[2], expectedNick: args[1]);
         if (args[0] == "--ui") { UI(args.ElementAtOrDefault(1), args.ElementAtOrDefault(2)); return 0; }
         if (args[0] == "--cues") return Cues();
+        if (args[0] == "--team") return TeamChecks();
         if (args[0] == "--battle-ocr") return BattleOcr();
         if (args[0] == "--battle-playback") return BattlePlayback();
         if (args[0] == "--public")

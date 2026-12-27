@@ -187,7 +187,7 @@ internal record Play
     public bool Reviewed { get; init; }
     public string? Preview { get; init; }
     [JsonIgnore] public bool Battle => OpenMatch || Round.HasValue || Left != null || Right != null;
-    [JsonIgnore] public string Category => OpenMatch ? "오픈 매치" : !Battle ? "프리스타일" :
+    [JsonIgnore] public string Category => MatchMode == "team" ? "팀 매치" : OpenMatch ? "오픈 매치" : !Battle ? "프리스타일" :
         MatchMode switch { "ladder" => "래더", "vs" => "VS", _ => "대전" };
     [JsonIgnore] public string Mode => Round is int n ? $"{Category} R{n}" + (Attempt > 1 ? $" · 재경기 {Attempt - 1}" : "") : Category;
     [JsonIgnore] public bool HasReading => Battle
@@ -197,6 +197,7 @@ internal record Play
                 (Judge != null && Left?.Rate != null && Right?.Rate != null))
         : Rate != null && (Title != null || (Button != null && Pattern != null && Raw / 100 == Rate));
     public bool CanAuto(Preferences cfg) => Profile == cfg.Profile && Profile > 0 && Trusted && !Conflict && !AwaitingReveal &&
+        (MatchMode != "team" || OpenMatch && Judge == "NM" && Raw > 0 && Rate > 0 && Breaks != null && Mc == (Breaks == 0)) &&
         Source == "live" && !Reviewed && Ended && Format.Judges.Contains(Judge) &&
         (!Battle || (Side is 1 or 2 && IdentitySeen && !string.IsNullOrWhiteSpace(Player) &&
             string.Equals(Player.Trim().Normalize(), cfg.GameNick.Trim().Normalize(), StringComparison.OrdinalIgnoreCase) &&

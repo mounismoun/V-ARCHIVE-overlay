@@ -26,6 +26,8 @@ try {
     if ($LASTEXITCODE) {throw 'Lobby OCR test failure'}
     & $tests --battle-ocr
     if ($LASTEXITCODE) {throw 'Round/summary OCR test failure'}
+    & $tests --team
+    if ($LASTEXITCODE) {throw 'Team match OCR test failure'}
     $version=([xml](Get-Content -Raw -LiteralPath 'src/VTrack.csproj')).Project.PropertyGroup.Version
     $base="VTrack-$version-win-x64"
     $folder=Join-Path $root "dist/$base"

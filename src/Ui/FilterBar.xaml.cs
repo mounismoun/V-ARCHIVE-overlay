@@ -20,7 +20,7 @@ public partial class FilterBar : UserControl
         Fill(ButtonBox,"모든 버튼",Format.Buttons.Select(v => $"{v}B"));
         Fill(Pattern,"모든 난이도",Format.Patterns);
         Fill(Judge,"모든 판정",Format.Judges.Select(v => Format.Judge(v) + " 판정"));
-        Fill(Mode,"모든 모드",["프리스타일","오픈 매치","래더","VS","대전"]);
+        Fill(Mode,"모든 모드",["프리스타일","오픈 매치","팀 매치","래더","VS","대전"]);
         Fill(Status,"모든 상태",[States.Posted,States.Unchanged,States.Pending,States.Checking,States.Manual,States.Error,States.Local,States.Review]);
         Fill(Level,"모든 레벨",Enumerable.Range(1,15).Select(n => $"Lv. {n}"));
         mute = false;

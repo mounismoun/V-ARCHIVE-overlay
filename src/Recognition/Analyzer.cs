@@ -19,6 +19,7 @@ internal sealed partial class Analyzer : IDisposable
     {
         Layout layout = found ?? LayoutFinder.Find(bgr, prefs.Gear);
         List<Region> boxes = [];
+        if (layout.Kind == Screen.Team) return ReadTeam(bgr, layout, catalog, prefs);
         if (layout.Kind is Screen.OpenDuel or Screen.OpenGroup) return ReadOpen(bgr, layout, catalog, prefs);
         if (layout.Kind == Screen.MatchResult) return ReadSummary(bgr, layout, catalog, prefs, wanted);
         if (layout.Kind is not (Screen.Freestyle or Screen.Round)) return new Analysis(layout, null, boxes, layout.Label);

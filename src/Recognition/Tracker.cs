@@ -32,7 +32,7 @@ internal sealed class Tracker
     // Otherwise reserve it for the shortcut, without emitting a second play on exit.
     public SelectionScore ClaimResult(Layout layout, Play read, SelectionScore score)
     {
-        if (lastLayout.Kind != layout.Kind || layout.Kind is not (Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup))
+        if (lastLayout.Kind != layout.Kind || !Layout.SingleResult(layout.Kind))
             throw new InvalidDataException("결과 화면이 바뀌었습니다. 결과가 완전히 표시된 뒤 다시 눌러 주세요.");
         if (committed && draft is { Trusted: true } prior)
         {
@@ -120,7 +120,7 @@ internal sealed class Tracker
         if (layout.Kind == Screen.Loading)
         {
             // A verified new loading card also marks a direct retry without song selection.
-            if (lastLayout.Kind is Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup) CloseResult();
+            if (Layout.SingleResult(lastLayout.Kind)) CloseResult();
             lastLayout = layout;
             missing = 0;
             return events;

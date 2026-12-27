@@ -11,7 +11,7 @@ internal sealed record Feed(IntPtr Hwnd, string Message, int Width = 0, int Heig
     Song? SelectedSong = null, string? Failure = null, bool Suspended = false)
 {
     public bool InPlay => Layout.Kind == Screen.Round || Layout.Kind == Screen.Other && Layout.ObservedGear != 0;
-    public bool ShortcutScreen => Layout.Kind is Screen.Select or Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup;
+    public bool ShortcutScreen => Layout.Kind == Screen.Select || Layout.SingleResult(Layout.Kind);
 }
 
 internal sealed class MonitorLoop : IDisposable
@@ -77,14 +77,15 @@ internal sealed class MonitorLoop : IDisposable
             if (f.Layout.Kind == Screen.Other && f.Layout.ObservedGear != 0)
                 throw new InvalidDataException("플레이 중에는 전송하지 않습니다. 선곡 또는 결과 화면에서 다시 눌러 주세요.");
             if (scan.Target == Screen.Other) scan.Target = f.Layout.Kind;
-            if (scan.Target is Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup)
+            if (Layout.SingleResult(scan.Target))
             {
                 if (f.Layout.Kind != scan.Target || f.Config.GameNick != settings().GameNick)
                     throw new InvalidDataException("결과 화면 또는 게임 닉네임이 바뀌어 전송을 취소했습니다.");
                 // Let the normal pipeline establish ownership on the first result frame.
                 if (tracker.LastScreen != scan.Target && scan.Retry()) return false;
-                result = analyzer.Read(f.Image,db,f.Config,f.Layout).Result ??
-                    throw new InvalidDataException("결과 패널을 읽지 못했습니다. 점수와 판정 상세를 확인해 주세요.");
+                var analysis = analyzer.Read(f.Image,db,f.Config,f.Layout);
+                result = analysis.Result ?? throw new InvalidDataException(scan.Target == Screen.Team
+                    ? analysis.Detail : "결과 패널을 읽지 못했습니다. 점수와 판정 상세를 확인해 주세요.");
                 read = SelectionScore.FromResult(result,f.Config,db);
             }
             else

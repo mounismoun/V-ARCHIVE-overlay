@@ -63,7 +63,8 @@ internal static class Recheck
             read != null && p.Title == read.Title && Tracker.VerifiedFrame(read))
             p = p with { Breaks = read.Breaks, Mc = read.Mc };
         if (read is not { Title: not null, Conflict: false } || p.Round != read.Round ||
-            p.OpenMatch != read.OpenMatch || p.Button != read.Button || p.Pattern != read.Pattern ||
+            p.OpenMatch != read.OpenMatch || (p.MatchMode == "team") != (read.MatchMode == "team") ||
+            p.Button != read.Button || p.Pattern != read.Pattern ||
             read.Rate != p.Rate || p.Breaks != read.Breaks || p.Side != read.Side ||
             p.Round == null && (read.Mc != p.Mc || read.Raw != p.Raw || read.Judge != p.Judge)) return null;
         if (p.Round != null && (p.Left?.Rate != read.Left?.Rate || p.Right?.Rate != read.Right?.Rate ||

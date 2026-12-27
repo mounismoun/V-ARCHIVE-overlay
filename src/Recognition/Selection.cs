@@ -9,7 +9,9 @@ internal sealed record SelectionScore(int Profile, Song Song, int Button, string
     public static SelectionScore FromResult(Play p, Preferences cfg, Catalog db)
     {
         if (p.Round != null || p.Battle && !p.OpenMatch || p.Judge != "NM")
-            throw new InvalidDataException("프리스타일 또는 일반 오픈 매치 결과에서만 전송할 수 있습니다.");
+            throw new InvalidDataException("프리스타일, 일반 오픈 매치, 팀 매치 결과에서만 전송할 수 있습니다.");
+        if (p.MatchMode == "team" && !p.IdentitySeen)
+            throw new InvalidDataException("팀 매치의 YOU 행과 게임 닉네임이 일치하는지 확인해 주세요. 설정에서 닉네임을 고정할 수 있습니다.");
         if (p.OpenMatch && (!p.IdentitySeen || p.Side is not (1 or 2) || cfg.GameNick.Length == 0))
             throw new InvalidDataException("오픈 매치에서 본인 기록을 구분하지 못했습니다. 게임 닉네임과 DJ POWER 표시가 같은 칸에 있는지 확인하고 설정에서 닉네임을 고정해 주세요.");
         if (!p.Complete(db) || !p.CanAuto(cfg) || p.Raw == null || p.Raw / 100 != p.Rate ||
