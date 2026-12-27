@@ -1,4 +1,4 @@
-VTrack 0.4.11   /   처음 사용하기
+VTrack 0.4.12   /   처음 사용하기
 Windows 10 2004 이상 또는 Windows 11, 64비트
 
 1. VTrack.App-win-Setup.exe를 실행해 설치하세요. 다음부터는 시작 메뉴에서 VTrack을 실행하세요.
