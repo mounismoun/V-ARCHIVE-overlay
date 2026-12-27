@@ -62,6 +62,7 @@ internal static partial class Program
         using var engine = new Analyzer();
         var db = Catalog.Load();
         if (args[0] == "--match-originals") return MatchOriginals(engine,db,args);
+        if (args[0] == "--ladder-originals") return LadderOriginals(engine,db,args);
         if (args[0] == "--batch-review")
         {
             var cache = new Storage.JacketCache(args[1]);

@@ -33,23 +33,46 @@ internal sealed partial class Analyzer
         return n is >= 0 and <= 1000000 ? (n, n == 0 ? 0 : direction) : (null, 0);
     }
 
-    // Compare the strip with the dark background on both sides. Uniform black,
+    // Compare the strip with the background on both sides. Uniform black,
     // text strokes, a coloured label or an abrupt cutout are not negative evidence.
     internal static bool ClearBadgeGap(Mat image, Layout panel, Mat gap)
     {
         if (LayoutFinder.White(image, panel.Field(85, 160, 59, 18)) <= .42 ||
             !LayoutFinder.HasEdges(image, panel.Field(15,307,195,20)) ||
             !LayoutFinder.HasEdges(image, panel.Field(15,340,195,20))) return false;
-        using var left = new Mat(image, panel.Field(40,288,23,13));
-        using var right = new Mat(image, panel.Field(165,288,23,13));
         using var grey = gap.CvtColor(ColorConversionCodes.BGR2GRAY);
         Cv2.MeanStdDev(grey, out var mean, out var deviation);
-        if (mean.Val0 < 6 || mean.Val0 > 90 || deviation.Val0 < 1.4 || deviation.Val0 > 24) return false;
+        if (mean.Val0 is < 6 or > 165 || deviation.Val0 is < 1.4 or > 24) return false;
+        using var mask = new Mat();
+        if (mean.Val0 > 90)
+        {
+            // The translucent panel can show a bright BGA. Look for white lettering,
+            // red/magenta badge fill and sharp strokes, not the BGA's absolute colour.
+            Cv2.InRange(gap, Scalar.All(185), Scalar.All(255), mask);
+            if (Cv2.CountNonZero(mask) > gap.Total() * .003) return false;
+            Cv2.InRange(gap, new Scalar(0,0,110), new Scalar(255,82,255), mask);
+            if (Cv2.CountNonZero(mask) > gap.Total() * .03) return false;
+            Cv2.Canny(grey,mask,60,120);
+            if (Cv2.CountNonZero(mask) > gap.Total() * .012) return false;
+            // Local continuity works even when different colours lie behind each end.
+            bool Continuous(int x)
+            {
+                using var before = new Mat(image,panel.Field(x-4,289,4,11));
+                using var after = new Mat(image,panel.Field(x,289,4,11));
+                var a = Cv2.Mean(before);
+                var b = Cv2.Mean(after);
+                for (int i = 0; i < 3; i++)
+                    if (Math.Abs(a[i]-b[i]) > 24) return false;
+                return true;
+            }
+            return Continuous(64) && Continuous(164);
+        }
+        using var left = new Mat(image, panel.Field(40,288,23,13));
+        using var right = new Mat(image, panel.Field(165,288,23,13));
         using var ink = new Mat();
         Cv2.InRange(gap, Scalar.All(122), Scalar.All(255), ink);
         if (Cv2.CountNonZero(ink) > gap.Total() * .003) return false;
         using var bright = gap.CvtColor(ColorConversionCodes.BGR2HSV);
-        using var mask = new Mat();
         Cv2.InRange(bright, new Scalar(0,100,145), new Scalar(180,255,255), mask);
         if (Cv2.CountNonZero(mask) > gap.Total() * .03) return false;
         var a = Cv2.Mean(left); var b = Cv2.Mean(right); var mid = Cv2.Mean(gap);

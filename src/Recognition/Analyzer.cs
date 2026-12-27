@@ -53,7 +53,8 @@ internal sealed partial class Analyzer : IDisposable
             var j = JudgeOf(j1, j2);
             using var leadBox = Field("SCORE LEAD", 70, 188, 88, 31);
             var (lead, leader) = ScoreLead(leadBox);
-            bool clearGap = j == null && n.HasValue && ClearBadgeGap(bgr, layout, judge);
+            bool clearGap = j == null && n.HasValue && !BadgeText(j1) && !BadgeText(j2) &&
+                ClearBadgeGap(bgr, layout, judge);
             var song = Identify(FindSong(title, composer, catalog), cover, catalog);
             var (button, buttonOk) = Button(keys);
             var (pattern, patternOk) = Pattern(level);
@@ -166,6 +167,13 @@ internal sealed partial class Analyzer : IDisposable
             };
             return new(layout, play, boxes, $"{song.Label} · {play.ChartLabel} · {Format.Rate(play.Rate)} · {raw} · {play.Combo}");
         }
+    }
+
+    // Incomplete OCR is not enough to name the judgement, but rules out a blank strip.
+    static bool BadgeText(Reading read)
+    {
+        var key = Catalog.Key(read.Text);
+        return key.Contains("JUDG") || key.Contains("HARD") || key.Contains("MAX");
     }
 
     internal static string? JudgeOf(Reading a, Reading b)

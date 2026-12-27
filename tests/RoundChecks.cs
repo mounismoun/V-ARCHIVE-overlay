@@ -121,6 +121,10 @@ internal static partial class Program
         Check(Pair(Enumerable.Repeat(hidden,4)) is { Judge:null,Trusted:false },"short gap not normal");
         Check(Pair([plain,plain,hidden,hidden]) is { Judge:"HD",Trusted:true },"do not erase hard with blank");
         Check(!Pair([plain,plain,plain with { Judge="MX" }]).Trusted,"conflicting judgement blocks upload");
+        Check(Pair([plain,hidden,hidden,hidden,hidden,hidden]) is { Trusted:false, Judge:null } single &&
+            single.Reason != RoundState.JudgeIssue,"one special badge cannot become a normal retry");
+        Check(Pair([plain,plain,plain with { Judge="MX" }]).Reason != RoundState.JudgeIssue,
+            "conflicting judgements cannot become a normal retry");
         Check(!Pair([plain,plain,plain with { AmbiguousSide=true }]).Trusted,"duplicate name");
         Check(!Pair([plain,plain,Panel(1,2)]).Trusted,"conflicting P1/P2");
         Check(!Pair([plain,plain],mode:"lobby").Trusted,"unconfirmed player");

@@ -53,6 +53,10 @@ internal static partial class Program
                 Line("SCORE LEAD",87,174,54,8,Brushes.Gray);
                 Line("16051",80,192,68,23,Brushes.DeepSkyBlue);
                 Box(new LinearGradientBrush(Color.FromRgb(16,29,44),Color.FromRgb(9,18,35),90),36,281,157,24);
+                if (judge is "bright" or "covered" or "letters")
+                    Box(new LinearGradientBrush(Color.FromRgb(105,140,85),Color.FromRgb(150,150,150),0),36,281,157,24);
+                if (judge=="covered") Box(Brushes.LightGray,64,287,100,16);
+                if (judge=="letters") Line("MAX JUDG",71,291,62,8);
                 if (judge is "MX" or "HD")
                 {
                     Box(judge=="HD" ? red : Brushes.Purple,65,288,98,14);
@@ -90,7 +94,8 @@ internal static partial class Program
             var summary = engine.Read(final,db,cfg);
             var row = summary.Result;
             Console.WriteLine($"summary {width}: {summary.Detail} {row?.ChartLabel} chart={row?.ChartSeen}");
-            foreach(var (pos,judge) in new[] { (1,"HD"),(2,"MX"),(3,"NM"),(2,"masked") })
+            foreach(var (pos,judge) in new[] { (1,"HD"),(2,"MX"),(3,"NM"),(2,"masked"),
+                (1,"bright"),(1,"covered"),(1,"letters") })
             {
                 total++;
                 using var img = BoardSample(width,pos,judge,false);
@@ -102,8 +107,9 @@ internal static partial class Program
                 for(int i=0;i<5;i++) tracker.Observe(match.Layout,p,1000+i*260);
                 tracker.ObserveSummary(summary.Layout,summary.Rounds ?? [],2400);
                 var saved = tracker.ObserveSummary(summary.Layout,summary.Rounds ?? [],2700).SingleOrDefault();
+                string? expected = judge switch { "bright" => "NM", "masked" or "covered" or "letters" => null, _ => judge };
                 if (saved is { Rate:9326,Breaks:1,Mc:false,Side:1,ResultsMatched:true } &&
-                    (judge=="masked" ? !saved.Trusted && saved.Judge==null : saved.CanAuto(cfg) && saved.Judge==judge)) passed++;
+                    saved.Judge == expected && (expected==null ? !saved.Trusted : saved.CanAuto(cfg))) passed++;
                 else Console.WriteLine($"Mismatch {width} {judge} {match.Detail} brk={p?.Left?.Breaks}/{p?.Right?.Breaks} lead={p?.Lead}/{p?.Leader} gap={p?.CleanGap} chart={p?.ChartSeen} side={p?.Side} {saved?.Reason}");
             }
         }

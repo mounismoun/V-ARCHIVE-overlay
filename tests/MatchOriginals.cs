@@ -7,6 +7,64 @@ namespace VTrack.Tests;
 
 internal static partial class Program
 {
+    static int LadderOriginals(Analyzer engine, Catalog db, string[] args)
+    {
+        var cache = new JacketCache(args[1]);
+        db = new Catalog(db.Songs,cache);
+        cache.Load(db,null,null,default).GetAwaiter().GetResult();
+        var cfg = new Preferences { UserNo=7, GameNick=args[2], Gear=2 };
+        var folder = Scratch();
+        try
+        {
+            using var store = new Store(folder);
+            store.Settings = cfg;
+            var ids = new List<string>();
+            foreach (int round in new[]{1,2})
+            {
+                var panelBytes = File.ReadAllBytes(args[round*2+1]);
+                var rowBytes = File.ReadAllBytes(args[round*2+2]);
+                using var panel = Cv2.ImDecode(panelBytes,ImreadModes.Color);
+                using var summary = Cv2.ImDecode(rowBytes,ImreadModes.Color);
+                foreach (int h in new[]{1440,1080,720})
+                {
+                    var size = new Size(h*16/9,h);
+                    using var frame = panel.Resize(size,0,0,InterpolationFlags.Area);
+                    using var result = summary.Resize(size,0,0,InterpolationFlags.Area);
+                    var live = engine.Read(frame,db,cfg);
+                    var final = engine.Read(result,db,cfg,wanted:n => n == round);
+                    Check(live.Result is { CleanGap:true, Judge:null, ChartSeen:true } &&
+                        final.Result is {ChartSeen:true, Conflict:false},$"ladder R{round} {h}p panel and summary");
+                    var tracker = new Tracker();
+                    tracker.Context("ladder",0); tracker.Context("ladder",500);
+                    for(int i=0;i<5;i++) tracker.Observe(live.Layout,live.Result,1000+i*260);
+                    tracker.ObserveSummary(final.Layout,final.Rounds!,2400);
+                    var p = tracker.ObserveSummary(final.Layout,final.Rounds!,2700).Single();
+                    Check(p.CanAuto(cfg) && p.Judge=="NM" && p.Button==4 && (round==1
+                        ? p is {Title:474, Pattern:"SC", Rate:9986, Raw:998692, Breaks:1, Mc:false}
+                        : p is {Title:312, Pattern:"MX", Rate:9995, Raw:999530, Breaks:0, Mc:true}),
+                        $"ladder R{round} {h}p {p.Reason}");
+                    if (h!=1440) continue;
+                    var old = p with { Trusted=false, Judge=round==1 ? null : "NM", ChartSeen=round==1,
+                        Reason=round==1 ? RoundState.JudgeIssue : RoundState.ChartIssue,
+                        Picture=new(panelBytes,p.At,"panel"), Summary=new(rowBytes,p.At+1000,"summary") };
+                    Check(store.Save(old,db,true,false)?.Status == States.Review && store.Attach(old)==null,"seed ladder review");
+                    ids.Add(old.Id);
+                    Check(Recheck.Read(store,db,cfg,old,engine)?.Trusted != true &&
+                        Recheck.Read(store,db,cfg,old with { Raw=old.Raw+1 },engine,true)==null &&
+                        Recheck.Read(store,db,cfg,old with { Title=0 },engine,true)==null,
+                        "no automatic promotion or changed score/title");
+                }
+            }
+            var batch = Recheck.Batch(store,db,cfg,ids,_=>{},default);
+            Check(batch.Queued==2 && store.Counts(7).Review==0 &&
+                ids.All(id=>store.Get(id)?.Play is { Trusted:true, ChartSeen:true, Judge:"NM" }) &&
+                Recheck.Batch(store,db,cfg,ids,_=>{},default).Queued==0,"ladder recheck queues each verified round once");
+            Console.WriteLine("PASS ladder originals 1440/1080/720p and two isolated review retries");
+            return 0;
+        }
+        finally { Clean(folder); }
+    }
+
     // Local fixtures only. Never start sync or open the player's database.
     static int MatchOriginals(Analyzer engine, Catalog db, string[] args)
     {

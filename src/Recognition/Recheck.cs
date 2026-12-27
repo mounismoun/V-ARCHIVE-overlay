@@ -71,18 +71,15 @@ internal static class Recheck
         if (p.Round != null && (p.Left?.Rate != read.Left?.Rate || p.Right?.Rate != read.Right?.Rate ||
             p.Left?.Breaks != read.Left?.Breaks || p.Right?.Breaks != read.Right?.Breaks ||
             p.Lead != read.Lead || p.Leader != read.Leader || read.Judge != null && p.Judge != read.Judge)) return null;
-        if (explicitRetry && p.Round != null && !p.OpenMatch && p.Reason == RoundState.ComboIssue &&
-            p is { Ended:true, ResultsMatched:true, IdentitySeen:true, ChartSeen:true, Conflict:false,
-                Breaks:0, Mc:null, Gear:1 or 2 or 3, Judge:"HD" or "MX" } &&
-            read.Title == p.Title && read.Judge == p.Judge && read.IdentitySeen && read.ChartSeen &&
-            read.Jacket?.Agrees == true && scan.Layout.Kind == Screen.Round &&
-            captures.FirstOrDefault(c => c.Kind == "summary") is { } summary &&
-            store.Original(summary) is { } summaryBytes)
+        if (explicitRetry && p.Round != null && !p.OpenMatch &&
+            p.Reason is RoundState.ComboIssue or RoundState.JudgeIssue or RoundState.ChartIssue)
         {
-            // Re-establish the player's lane from its own RATE, independent of today's gear setting.
-            var other = p.Side == 1 ? read.Right : read.Left;
-            if (analyzer.RateLane(image,scan.Layout,read.Rate,other?.Rate) != p.Gear ||
-                !analyzer.WhiteFinish(image,scan.Layout with { Gear = p.Gear },[])) return null;
+            if (!p.Ended || !p.ResultsMatched || !p.IdentitySeen || p.Conflict || read.Title != p.Title ||
+                !read.IdentitySeen || !read.ChartSeen || read.JudgeClash || read.Jacket?.Agrees != true ||
+                scan.Layout.Kind != Screen.Round || captures.FirstOrDefault(c => c.Kind == "summary") is not { } summary ||
+                store.Original(summary) is not { } summaryBytes) return null;
+            var restored = RestoreRoundField(p,read,analyzer,image,scan.Layout);
+            if (restored == null) return null;
             using var final = Cv2.ImDecode(summaryBytes,ImreadModes.Color);
             if (final.Empty()) return null;
             var row = analyzer.Read(final,catalog,cfg,wanted:n => n == p.Round).Rounds?.SingleOrDefault();
@@ -90,7 +87,7 @@ internal static class Recheck
                 row.Button != p.Button || row.Pattern != p.Pattern || !RoundState.Aligned(read,row) ||
                 row.Left?.Raw != p.Left?.Raw || row.Right?.Raw != p.Right?.Raw ||
                 (p.Side == 1 ? row.Left?.Raw : row.Right?.Raw) != p.Raw) return null;
-            var restored = p with { Mc = true, Trusted = true, Reason = "" };
+            restored = restored with { Trusted = true, Reason = "" };
             return restored.CanAuto(cfg) && restored.Complete(catalog) ? restored : null;
         }
         bool enough = p.StableReadings >= ReviewIssues.Required ||
@@ -103,5 +100,27 @@ internal static class Recheck
         var reason = p.Battle ? p.Reason : read.Reason;
         if (!p.Battle && read.Jacket?.Agrees != true) reason = (reason + "\n곡명과 재킷 일치 여부 확인 필요").Trim();
         return next with { Reason = verified ? "" : ReviewIssues.Describe(next, reason) };
+    }
+
+    // Only supply the single missing field. The caller independently checks the
+    // original panel, the result row and the saved scores before trusting a retry.
+    static Play? RestoreRoundField(Play p, Play read, Analyzer analyzer, Mat image, Layout layout)
+    {
+        switch (p.Reason)
+        {
+            case RoundState.ComboIssue when p is { ChartSeen:true, Breaks:0, Mc:null, Gear:1 or 2 or 3,
+                    Judge:"HD" or "MX" } && read.Judge == p.Judge:
+                var other = p.Side == 1 ? read.Right : read.Left;
+                if (analyzer.RateLane(image,layout,read.Rate,other?.Rate) != p.Gear ||
+                    !analyzer.WhiteFinish(image,layout with { Gear = p.Gear },[])) return null;
+                return p with { Mc = true };
+            case RoundState.JudgeIssue when p.ChartSeen && p.Judge == null && read.Judge == null && read.CleanGap:
+                return p with { Judge = "NM" };
+            case RoundState.ChartIssue when !p.ChartSeen &&
+                (p.Judge == "NM" ? read.CleanGap : read.Judge == p.Judge):
+                return p with { ChartSeen = true };
+            default:
+                return null;
+        }
     }
 }
