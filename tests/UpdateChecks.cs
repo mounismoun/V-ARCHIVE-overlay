@@ -47,7 +47,9 @@ internal static partial class Program
             using var data = new Store(folder);
             data.Settings = new Preferences { UserNo = 7, GameNick = "PLAYER" };
             var updater = new TestUpdates();
-            var w = new MainWindow(data,true,new Archive.Api(new Fake()),updater);
+            bool running = true;
+            // Simulate DJMAX starting during the first download and staying open through manual retries.
+            var w = new MainWindow(data,true,new Archive.Api(new Fake()),updater,() => running || updater.Downloads > 0);
             void Press(System.Windows.Controls.Button b) =>
                 w.Dispatcher.Invoke(() => Click(b),DispatcherPriority.Input);
             void Wait(Func<bool> done)
@@ -61,6 +63,14 @@ internal static partial class Program
             Wait(() => w.UpdateBar.IsVisible);
             Check(updater.Checks == 1 && updater.Downloads == 0 && w.UpdateMessage.Text.Contains("1.2.3"),
                 "startup checks once without downloading");
+            Press(w.InstallUpdate);
+            Check(updater.Downloads == 0 && w.UpdateMessage.Text.Contains("업데이트 확인"),
+                "startup offer directs active game to manual check");
+            running = false;
+            Press(w.InstallUpdate);
+            Wait(() => w.InstallUpdate.IsEnabled);
+            Check(updater.Downloads == 1 && updater.Restarts == 0 && w.UpdateMessage.Text.Contains("업데이트 확인"),
+                "startup offer defers restart if game opens during download");
             Press(w.Later);
             w.SettingsTab.IsChecked = true;
             Check(!w.UpdateBar.IsVisible && w.AppVersion.Text.Contains(AppUpdates.Version),"defer and show version");
@@ -76,6 +86,8 @@ internal static partial class Program
             updater.Target = "1.2.3";
             Press(w.CheckUpdate);
             Wait(() => w.UpdateBar.IsVisible);
+            Check(w.UpdateMessage.Text.Contains("기록 인식") && updater.Downloads == 1,
+                "manual check warns about recognition pause and waits for consent");
             updater.Offline = true;
             Press(w.InstallUpdate);
             Wait(() => w.InstallUpdate.IsEnabled);
@@ -83,7 +95,7 @@ internal static partial class Program
             updater.Offline = false;
             Press(w.InstallUpdate);
             Wait(() => !w.IsVisible);
-            Check(updater.Downloads == 2 && updater.Restarts == 1,"retry and restart only once");
+            Check(updater.Downloads == 3 && updater.Restarts == 1,"manual retry restarts once with DJMAX running");
             using var reopened = new Store(folder);
             Check(reopened.Settings.GameNick == "PLAYER","preserve settings");
         }

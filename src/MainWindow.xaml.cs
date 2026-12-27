@@ -37,7 +37,8 @@ public partial class MainWindow : Window
     Row? detail;
     IntPtr handle;
     bool editAccount;
-    internal MainWindow(Store data,bool forTest = false,Api? client = null,IAppUpdates? updater = null)
+    internal MainWindow(Store data,bool forTest = false,Api? client = null,IAppUpdates? updater = null,
+        Func<bool>? isGameRunning = null)
     {
         store = data; test = forTest;
         preferences = store.Settings;
@@ -48,6 +49,7 @@ public partial class MainWindow : Window
         Palette.Apply(store.Dark);
         InitializeComponent();
         updates = updater ?? (test ? null : new AppUpdates());
+        gameRunning = isGameRunning ?? (() => Desktop.FindGame() != 0);
         AppVersion.Text = $"VTrack v{AppUpdates.Version}";
         overlay = new() { Jackets = store.Jackets };
         loop = new MonitorLoop(() => catalog,() => preferences,OnFrame,OnSave,leaveResult:store.LeaveResult,
