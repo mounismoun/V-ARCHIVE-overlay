@@ -10,6 +10,8 @@ internal static partial class Program
     {
         Cv2.SetNumThreads(2);
         if (args.Length == 0) { Core(); return 0; }
+        if (args[0] == "--result-evidence") return ResultEvidenceChecks(args);
+        if (args[0] == "--stability") return StabilityChecks(args);
         if (args[0] == "--cache-jackets")
         {
             using var client = new Archive.Api();
@@ -29,8 +31,10 @@ internal static partial class Program
         if (args[0] == "--open-playback") return PlaybackProbe.Run(args[1], args[2], true);
         if (args[0] == "--selection-playback") return PlaybackProbe.Run(args[1], args[1],selectionJackets:args[2]);
         if (args[0] == "--focus-playback") return PlaybackProbe.Run(args[1],args[2],selectionJackets:args[3],focusPlay:args[4]);
+        if (args[0] == "--client-progress") return PlaybackProbe.Run(args[1],args[2],selectionJackets:args[3],focusPlay:args[4],clientMode:true,exitOnReading:true);
         if (args[0] == "--client-focus") return PlaybackProbe.Run(args[1],args[2],selectionJackets:args[3],focusPlay:args[4],clientMode:true);
-        if (args[0] == "--result-shortcut") return PlaybackProbe.Run(args[1], args[1],selectionJackets:args[2],resultShortcut:true);
+        if (args[0] == "--result-shortcut") return PlaybackProbe.Run(args[1], args[1],selectionJackets:args[2],
+            resultShortcut:true,clientMode:args.ElementAtOrDefault(3)=="--client");
         if (args[0] == "--gear") return GearCases(args[1], args[2]);
         if (args[0] == "--online") return Online(args[1], args[2], args[3]);
         if (args[0] == "--menus") return Menus(args[1], args[2], args[3]);
@@ -61,9 +65,11 @@ internal static partial class Program
         if (args.FirstOrDefault() == "--client-window") return WindowProbe.Run(args.ElementAtOrDefault(1),true);
         using var engine = new Analyzer();
         var db = Catalog.Load();
+        if (args[0] == "--ladder-stop") return LadderStop(engine,db,args);
         if (args[0] == "--match-originals") return MatchOriginals(engine,db,args);
         if (args[0] == "--ladder-originals") return LadderOriginals(engine,db,args);
         if (args[0] == "--online-recovery") return OnlineRecovery(engine,db,args);
+        if (args[0] == "--open-solo") return OpenSoloChecks(engine,db,args);
         if (args[0] == "--open-cards") return OpenCards(engine,db,args);
         if (args[0] == "--open-reveal") return OpenReveal(engine,db,args);
         if (args[0] == "--batch-review")

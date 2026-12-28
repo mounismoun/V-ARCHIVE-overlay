@@ -58,6 +58,19 @@ public partial class MainWindow
         }
     }
 
+    internal const string Changes0416 = """
+        • 결과 화면을 캡처하면 오버레이에 판독 상태와 Enter 안내가 표시됩니다.
+        • 곡과 성적이 확인되면 하단 키 안내가 뜨기 전에도 기록합니다.
+        • 연속 화면을 비교하고 어두운 결과와 즐겨찾기 재킷을 더 잘 읽습니다.
+        • 오픈 매치에서 본인 위치를 우선 확인해 닉네임 오독을 줄였습니다.
+        • 1인 오픈 매치에서 곡 배경에 따라 결과를 놓치는 문제를 고쳤습니다.
+        • 리와인드 사용 후 표시된 성적도 저장합니다. 설정에서 끌 수 있습니다.
+        • 프리스타일과 온라인 매치의 결과 판독 시간을 줄였습니다.
+        • 래더·VS의 점수판에서 같은 글자를 반복해서 읽는 작업을 줄여 CPU 사용량을 낮췄습니다.
+        • 래더·VS에서 Alt+Tab 후에도 캡처한 라운드 정보를 이어서 판독합니다.
+        • 어두운 대전 점수판과 동명 곡 인식, 일반 판정 MAX COMBO 재판독을 개선했습니다.
+        • 다크 모드에서 플레이 상세를 열면 목록이 하얗게 변하는 문제를 고쳤습니다.
+        """;
     internal const string Changes0415 = """
         • DJMAX 실행 중에도 메인 화면에서 바로 업데이트할 수 있습니다.
         • 앱에서 버전별 변경 사항을 확인할 수 있습니다.
@@ -89,6 +102,7 @@ public partial class MainWindow
         catch (Exception) { /* Notes are optional and must never block the update. */ }
         if (closing || request != notesRequest) return;
         NotesBody.Text = !string.IsNullOrWhiteSpace(notes) ? notes :
+            version == "0.4.16" ? Changes0416 :
             version == "0.4.15" ? Changes0415 : "변경 사항을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
     }
     void HideNotes(object sender,RoutedEventArgs e)

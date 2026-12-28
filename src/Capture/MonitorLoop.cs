@@ -6,9 +6,19 @@ using Tracker = VTrack.Recognition.Tracker;
 
 namespace VTrack.Capture;
 
+// Sent by the consumer only once it owns the frame and is about to run OCR.
+// A preview in the bounded capture queue can still be dropped or replaced.
+internal sealed record ResultProgress(int Profile, Screen Kind, long Started, bool Checking)
+{
+    public string Title => Checking ? "결과 판독 중" : "캡처 완료 · 판독 중";
+    public string Body => Checking ? "기록을 대조하고 있습니다. 잠시 기다려 주세요." :
+        "지금 Enter를 눌러도 판독은 계속됩니다.";
+    public bool Visible(int profile, long now) => profile == Profile && now - Started is >= 0 and < 5000;
+}
+
 internal sealed record Feed(IntPtr Hwnd, string Message, int Width = 0, int Height = 0, Layout Layout = default,
     long TimeMs = 0, bool Settled = false, bool MissingRoundData = false, string? DetectedNick = null, int Retrying = 0,
-    Song? SelectedSong = null, string? Failure = null, bool Suspended = false)
+    Song? SelectedSong = null, string? Failure = null, bool Suspended = false, ResultProgress? Progress = null)
 {
     public bool InPlay => Layout.Kind == Screen.Round || Layout.Kind == Screen.Other && Layout.ObservedGear != 0;
     public bool ShortcutScreen => Layout.Kind == Screen.Select || Layout.SingleResult(Layout.Kind);
@@ -41,7 +51,7 @@ internal sealed class MonitorLoop : IDisposable
         return image;
     }
     sealed record Frame(IntPtr Game, Preferences Config, Mat Image, Layout Layout, long Ms, int Generation, long CapturedAt,
-        bool Waiting = false) : IDisposable
+        bool Waiting = false, long Detected = 0, long Stable = 0, long Queued = 0) : IDisposable
     {
         public void Dispose() => Image.Dispose();
     }
@@ -64,7 +74,7 @@ internal sealed class MonitorLoop : IDisposable
             throw new InvalidDataException("이미 화면 기록을 읽고 있습니다.");
         try { return await scan.Done.Task.WaitAsync(TimeSpan.FromSeconds(4),ct); }
         catch (TimeoutException) { throw new InvalidDataException(Layout.SingleResult(scan.Target)
-            ? "결과 확인을 마치지 못했습니다. 하단 키 안내가 모두 보인 뒤 다시 눌러 주세요."
+            ? "결과 확인을 마치지 못했습니다. 곡명과 성적이 선명해진 뒤 다시 눌러 주세요."
             : "화면을 제때 캡처하지 못했습니다. 게임 창을 활성화하고 창 모드 또는 보더리스를 확인해 주세요."); }
         finally { Interlocked.CompareExchange(ref request,null,scan); }
     }
@@ -135,10 +145,12 @@ internal sealed class MonitorLoop : IDisposable
                     if (f.Game == 0)
                     {
                         if (tracker.Flush() is { } unfinished) save(unfinished);
+                        analyzer.SetLiveCache(false);
+                        progress = null;
                         tracker = new(); lastGame = 0; panel = null;
                         continue;
                     }
-                    if (foreground() != f.Game || settings().Profile != f.Config.Profile) continue;
+                    if (!CanReadCaptured(f.Layout.Kind,f.Game,foreground(),f.Config,settings())) continue;
                     try { Analyze(f); }
                     catch (Exception e) when (e is OpenCVException or InvalidDataException or ArgumentException or OverflowException or
                         Microsoft.ML.OnnxRuntime.OnnxRuntimeException or System.Runtime.InteropServices.COMException)
@@ -159,6 +171,13 @@ internal sealed class MonitorLoop : IDisposable
         }
     }
 
+    // Capture checks focus before and after readback. A later Alt+Tab must
+    // not discard the final score panel or table already waiting for OCR.
+    internal static bool CanReadCaptured(Screen kind,IntPtr game,IntPtr active,Preferences captured,Preferences current) =>
+        captured.Profile == current.Profile && (game == active ||
+            kind is Screen.Round or Screen.MatchResult && captured.GameNick == current.GameNick &&
+            captured.Side == current.Side && captured.Gear == current.Gear);
+
     internal static bool UseClient(CaptureMode mode, bool supportsBorderless) =>
         mode == CaptureMode.Client || mode == CaptureMode.Auto && !supportsBorderless;
 
@@ -172,12 +191,19 @@ internal sealed class MonitorLoop : IDisposable
         IntPtr game = 0;
         int generation = 0, revision = -1;
         long lastFrame = 0;
+        using var stability = new ResultStability();
+        (int Generation,int Profile,string Nick,int Side,long? Request)? stream = null;
         long previewAt = -1, nextPreview = 0;
+        Screen timedScreen = Screen.Other;
+        long detected = 0, stable = 0;
         string? state = null;
         bool hadWindow = false;
         int delay = 1;
         void Pause(string label, bool suspended = false)
         {
+            stability.Reset();
+            timedScreen = Screen.Other;
+            previewAt = -1; nextPreview = 0;
             if (state == label) return;
             state = label;
             update(new Feed(game,label,Failure: label.Contains("연결할 수 없습니다") ? label : null,Suspended:suspended));
@@ -191,7 +217,11 @@ internal sealed class MonitorLoop : IDisposable
                 {
                     if (game == 0 || !Desktop.IsWindow(game) || capture?.Closed == true)
                     {
-                        capture?.Dispose(); capture = null; game = findGame();
+                        capture?.Dispose(); capture = null;
+                        var found = findGame();
+                        // A minimized game can temporarily lose its capture session
+                        // and visible main window while the same HWND still exists.
+                        if (found != 0 || !Desktop.IsWindow(game)) game = found;
                     }
                     if (game == 0)
                     {
@@ -227,6 +257,7 @@ internal sealed class MonitorLoop : IDisposable
                         capture = client ? new ClientCapture(game) : new GameCapture(game,allowed == true);
                         lastFrame = clock.ElapsedMilliseconds; revision = -1;
                     }
+                    var active = Volatile.Read(ref request);
                     long capturedAt = Environment.TickCount64;
                     Mat? image = capture.Next();
                     long now = clock.ElapsedMilliseconds;
@@ -244,11 +275,24 @@ internal sealed class MonitorLoop : IDisposable
                     {
                         var size = Desktop.Client(game);
                         delay = 95;
-                        if (foreground() != game || Math.Abs(image.Width-size.Width)>2 || Math.Abs(image.Height-size.Height)>2) continue;
+                        if (foreground() != game || Math.Abs(image.Width-size.Width)>2 || Math.Abs(image.Height-size.Height)>2)
+                        {
+                            stability.Reset();
+                            continue;
+                        }
                         if (revision != capture.Revision) { generation++; revision = capture.Revision; }
                         state = null; lastFrame = now;
                         var layout = LayoutFinder.Find(image,cfg.Gear);
-                        bool requested = Volatile.Read(ref request) != null;
+                        bool requested = active != null;
+                        var source = (generation,cfg.Profile,cfg.GameNick,cfg.Side,active?.Start);
+                        if (stream != source) stability.Reset();
+                        if (stream != source || timedScreen != layout.Kind)
+                        {
+                            timedScreen = layout.Kind;
+                            detected = capturedAt;
+                            stable = 0;
+                        }
+                        stream = source;
                         delay = requested ? 85 : layout.Kind switch
                         {
                             Screen.MatchResult => 105, Screen.Round => 164,
@@ -256,7 +300,13 @@ internal sealed class MonitorLoop : IDisposable
                         };
                         // Check for the first skippable frame frequently without flooding
                         // the OCR queue with animation frames or persisting partial results.
-                        bool waiting = LayoutFinder.WaitingForResult(image,layout);
+                        bool waiting = stability.Waiting(image,layout,now,out var sharper);
+                        if (sharper != null)
+                        {
+                            image.Dispose();
+                            image = sharper;
+                        }
+                        if (waiting && requested) delay = 40;
                         if (waiting && !requested)
                         {
                             if (previewAt < 0) previewAt = now;
@@ -265,7 +315,9 @@ internal sealed class MonitorLoop : IDisposable
                             nextPreview = now + 320;
                         }
                         else { previewAt = -1; nextPreview = 0; }
-                        writer.TryWrite(new(game,cfg,image,layout,now,generation,capturedAt,waiting));
+                        if (!waiting && stable == 0) stable = capturedAt;
+                        writer.TryWrite(new(game,cfg,image,layout,now,generation,capturedAt,waiting,
+                            detected,stable,Environment.TickCount64));
                         image = null; // ownership passed to the bounded queue
                     }
                     finally { image?.Dispose(); }
@@ -290,6 +342,7 @@ internal sealed class MonitorLoop : IDisposable
     IntPtr lastGame;
     long lastMenu = -1000;
     long nextResultScan;
+    ResultProgress? progress;
     Song? selectedSong;
     long selectedAt;
     long unreadSince = -1;
@@ -306,10 +359,13 @@ internal sealed class MonitorLoop : IDisposable
 
     void Analyze(Frame f)
     {
+        long started = Environment.TickCount64;
         var start = Stopwatch.GetTimestamp();
         var cfg = f.Config;
         if (previous?.Profile != cfg.Profile || lastGame != f.Game)
         {
+            progress = null;
+            analyzer.SetLiveCache(false);
             exit.Reset();
             unreadSince = -1; warned = false;
             if (tracker.Flush() is { } pending) save(pending);
@@ -323,13 +379,18 @@ internal sealed class MonitorLoop : IDisposable
         }
         if (revision != f.Generation || previous?.Gear != cfg.Gear)
         {
+            progress = null;
+            analyzer.SetLiveCache(false);
             exit.Reset();
             unreadSince = -1; warned = false; nextResultScan = 0;
             if (previous?.Gear != cfg.Gear) tracker.ResetLane();
-            tracker.ResetVotes(); reader.Reset(); gears = new();
+            tracker.ResetVotes(resumeCapture:previous?.Gear == cfg.Gear); reader.Reset(); gears = new();
         }
         previous = cfg; lastGame = f.Game; revision = f.Generation;
         var layout = f.Layout;
+        if (progress?.Kind != layout.Kind || !cfg.ShowOverlay) progress = null;
+        bool resultFrame = Layout.SingleResult(layout.Kind);
+        analyzer.SetLiveCache(resultFrame || layout.Kind == Screen.Round && !tracker.Spectator,resultFrame);
         if (layout.Kind is Screen.Other or Screen.Round)
             layout = layout with { Gear = cfg.Gear == 0 ? gears.Read(layout.Gear) : cfg.Gear };
         string? detected = null;
@@ -357,7 +418,7 @@ internal sealed class MonitorLoop : IDisposable
         // An incomplete result can stay on screen indefinitely. Keep watching for
         // late evidence at a lower cost after the same failed read repeats.
         bool throttle = !f.Waiting && (layout.Kind == Screen.Freestyle ||
-            layout.Kind is Screen.OpenGroup or Screen.OpenDuel && tracker.Current?.OpenControls == true);
+            layout.Kind is Screen.OpenGroup or Screen.OpenDuel && tracker.Current?.OpenReady == true);
         if (throttle && tracker.LastScreen == layout.Kind &&
             tracker.Samples >= 5 && !tracker.Settled && f.Ms < nextResultScan) return;
         nextResultScan = throttle ? f.Ms + 450 : 0;
@@ -365,7 +426,15 @@ internal sealed class MonitorLoop : IDisposable
         if (layout.Kind == Screen.Round && !tracker.Spectator ||
             layout.Kind == Screen.MatchResult && tracker.NeedSummary ||
             !f.Waiting && Layout.SingleResult(layout.Kind) && (!tracker.Settled || layout.Kind != tracker.LastScreen))
+        {
+            if (layout.IsResult && cfg.ShowOverlay && progress == null && foreground() == f.Game)
+            {
+                progress = new(cfg.Profile,layout.Kind,Environment.TickCount64,
+                    layout.Kind is Screen.Team or Screen.MatchResult);
+                update(new Feed(f.Game,layout.Label,game.Width,game.Height,layout,Progress:progress));
+            }
             scan = analyzer.Read(game,songs(),cfg,layout,tracker.VerifiedLane,tracker.WantRow);
+        }
         if (settings().Profile != cfg.Profile || settings().GameNick != cfg.GameNick) return;
         if (layout.Kind == Screen.MatchResult)
         {
@@ -386,7 +455,7 @@ internal sealed class MonitorLoop : IDisposable
         else
         {
             var p = scan?.Result;
-            if (p is { HasReading:true, AwaitingReveal:false })
+            if (p is { HasReading:true, AwaitingReveal:false } && (!p.Rewind || cfg.SaveRewind))
             {
                 if (layout.Kind == Screen.Round)
                 {
@@ -396,7 +465,11 @@ internal sealed class MonitorLoop : IDisposable
                     lastValues = key;
                     p = p with { Picture = panel };
                 }
-                else p = p with { Picture = Encode(game,"result") };
+                else p = p with
+                {
+                    Timing = new(f.Detected,f.Stable,f.CapturedAt,f.Queued,started,Environment.TickCount64),
+                    Picture = Encode(game,"result")
+                };
             }
             actions.AddRange(tracker.Observe(layout,p,f.Ms));
         }
@@ -423,7 +496,7 @@ internal sealed class MonitorLoop : IDisposable
         string? failure = null;
         if (exit.ReturnedToMenu && actions.Count == 0 && tracker.Current == null)
             failure = shortResult ? "결과를 읽기 전에 리절트가 닫혔습니다.\n" + ReviewIssues.EnterTip :
-                "결과 화면에서 곡명과 성적을 읽지 못했습니다. 점수와 하단 안내가 가려지지 않았는지 확인해 주세요.";
+                "결과 화면에서 곡명과 성적을 읽지 못했습니다. 점수와 곡명이 가려지지 않았는지 확인해 주세요.";
         if (!tracker.Settled && (f.Waiting || layout.Kind == Screen.Freestyle &&
             scan?.Result is { HasReading:true } or { Title:not null, Button:not null, Pattern:not null }))
         {
@@ -431,7 +504,7 @@ internal sealed class MonitorLoop : IDisposable
             if (!warned && f.Ms - unreadSince > (f.Waiting ? 5000 : 2300))
             {
                 warned = true;
-                failure = f.Waiting ? "결과 화면 하단의 키 안내가 모두 보일 때까지 기다려 주세요. 가려진 상태에서는 캡처하지 않습니다." :
+                failure = f.Waiting ? "본인 기록이 모두 보이고 결과 연출이 끝날 때까지 기다려 주세요." :
                     scan?.Result is { Trusted: false } incomplete ? ReviewIssues.Explain(incomplete) :
                     $"결과 수치를 반복해서 읽지 못했습니다({game.Width}×{game.Height}). 화면 잘림이나 가림을 확인해 주세요.";
             }
@@ -440,8 +513,12 @@ internal sealed class MonitorLoop : IDisposable
         {
             unreadSince = -1; warned = false;
         }
+        if (tracker.Settled || failure != null || actions.Count > 0) progress = null;
+        else if (progress is { Checking:false }) progress = progress with { Checking=true };
+        if (foreground() != f.Game) return;
         update(new Feed(f.Game,layout.Label,game.Width,game.Height,layout,
-            (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,tracker.Settled,tracker.MissingRoundData,detected,tracker.Retrying,selectedSong,failure));
+            (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,tracker.Settled,tracker.MissingRoundData,detected,
+            tracker.Retrying,selectedSong,failure,Progress:progress));
     }
     public void Dispose() => analyzer.Dispose();
 }

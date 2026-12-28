@@ -207,6 +207,17 @@
    <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
    <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel"/>
    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+   <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+   <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+   <!-- The system ListBox template switches to a light fill when a modal disables Main. -->
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBox">
+    <Border x:Name="ListSurface" Background="{TemplateBinding Background}"
+            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+     <ScrollViewer Focusable="False" Padding="{TemplateBinding Padding}">
+      <ItemsPresenter/>
+     </ScrollViewer>
+    </Border>
+   </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="ListBoxItem">
    <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Cursor" Value="Hand"/>

@@ -74,6 +74,8 @@ internal sealed class Sync(Store store, Api api, Vault vault)
             throw new InvalidDataException("계정이 바뀌었거나 인증이 필요합니다. 설정에서 V-ARCHIVE 연결을 확인해 주세요.");
         if (pauseUntil > DateTimeOffset.UtcNow.ToUnixTimeSeconds())
             throw new InvalidDataException("V-ARCHIVE 요청 제한 중입니다. 잠시 뒤 다시 시도해 주세요.");
+        if (score.Rewind && (!config.SaveRewind || !store.Settings.SaveRewind || score.Mc))
+            throw new InvalidDataException("리와인드 기록 설정과 콤보 판정을 확인해 주세요.");
         if (score.Automatic) throw new InvalidDataException("이미 자동 등록으로 처리한 결과입니다.");
         if (score.Raw is <= 0 or > 1000000 || score.Rate <= 0 || score.Raw/100 != score.Rate ||
             db.Get(score.Song.Title)?.Name != score.Song.Name)

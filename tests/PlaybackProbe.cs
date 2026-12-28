@@ -16,10 +16,12 @@ internal static class PlaybackProbe
 {
     public static int Run(string result, string select, bool open = false, string? expectedNick = null, string? conflictingImage = null,
         string? animation = null, string? loading = null, string? selectionJackets = null, bool resultShortcut = false,
-        string? focusPlay = null, bool earlyExit = false, bool clientMode = false)
+        string? focusPlay = null, bool earlyExit = false, bool clientMode = false, bool exitOnReading = false)
     {
+        if (clientMode) System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         var app = new App { TestHost = true }; app.InitializeComponent(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var source = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(focusPlay ?? loading ?? animation ?? result))) };
+        if (clientMode) System.Windows.Media.RenderOptions.SetBitmapScalingMode(source,System.Windows.Media.BitmapScalingMode.HighQuality);
         var cover = new TextBlock
         {
             Text = "NEW ITEM", FontSize = 48, TextAlignment = TextAlignment.Center,
@@ -27,6 +29,9 @@ internal static class PlaybackProbe
             Background = System.Windows.Media.Brushes.MidnightBlue,
             Foreground = System.Windows.Media.Brushes.White
         };
+        // Keep the replay at 16:9 when the test desktop is smaller than 1280x720.
+        bool compact = expectedNick == null && selectionJackets == null ||
+            SystemParameters.WorkArea.Width < 1300 || SystemParameters.WorkArea.Height < 745;
         var field = new Window
         {
             Title = "VTrack  ·  자체 캡처 검사",
@@ -35,8 +40,8 @@ internal static class PlaybackProbe
             ShowActivated = false,
             Left = SystemParameters.WorkArea.Left + 20,
             Top = SystemParameters.WorkArea.Top + 25,
-            Width = expectedNick == null && selectionJackets == null ? 960 : 1280,
-            Height = expectedNick == null && selectionJackets == null ? 540 : 720,
+            Width = compact ? 960 : 1280,
+            Height = compact ? 540 : 720,
             ResizeMode = ResizeMode.NoResize,
             ShowInTaskbar = false,
             Content = new Grid { Children = { source, cover } }
@@ -44,7 +49,9 @@ internal static class PlaybackProbe
         var animator = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
         animator.Tick += (_, _) => source.Opacity = source.Opacity < 1 ? 1 : .998;
         var hud = new Overlay();
-        var pref = new Preferences { CaptureMode = clientMode ? CaptureMode.Client : CaptureMode.Auto };
+        // The open review probe needs an explicit mismatch now that missing OCR is tolerated.
+        var pref = new Preferences { CaptureMode = clientMode ? CaptureMode.Client : CaptureMode.Auto,
+            GameNick = open ? "DifferentFixturePlayer" : "" };
         var folder = Path.Combine(".test", "playback-" + Guid.NewGuid().ToString("N"));
         using var store = new Store(folder);
         var db = store.Songs();
@@ -79,7 +86,7 @@ internal static class PlaybackProbe
                 var shot = store.Captures(play.Profile,play.Id).Single();
                 var bytes = store.Original(shot) ?? throw new Exception("no stored JPEG");
                 using var frame = OpenCvSharp.Cv2.ImDecode(bytes,OpenCvSharp.ImreadModes.Color);
-                if (animation != null && !LayoutFinder.FreestyleRevealed(frame, LayoutFinder.Find(frame)))
+                if (animation != null && !play.ValuesVerified && !ResultFooter.Match(frame, LayoutFinder.Find(frame)))
                     throw new Exception("saved animation instead of final frame");
                 if (frame.Width < 900 || frame.Height < 500 || shot.Kind != "result" || review && !shot.Protected)
                     throw new Exception("bad capture evidence");
@@ -89,6 +96,7 @@ internal static class PlaybackProbe
             var onResult = new TaskCompletionSource<Screen>(TaskCreationOptions.RunContinuationsAsynchronously);
             var selectedSong = new TaskCompletionSource<Song>(TaskCreationOptions.RunContinuationsAsynchronously);
             int saves = 0, selected = 0, retries = 0;
+            var reading = new TaskCompletionSource<ResultProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
             int active = 1, gameplay = 0, pauses = 0;
             string last = "";
             int consentRequests = 0;
@@ -100,6 +108,13 @@ internal static class PlaybackProbe
                 if (expectedNick != null && f.DetectedNick == expectedNick) done.TrySetResult();
                 if (f.Layout.Kind == Screen.Loading && f.SelectedSong != null) selectedSong.TrySetResult(f.SelectedSong);
                 if (f.Layout.Kind == Screen.Select) Interlocked.Increment(ref selected);
+                if (exitOnReading && f.Progress is { } message)
+                {
+                    if (f.InPlay || !f.Layout.IsResult || f.Settled || saves > 0)
+                        throw new Exception("progress outside result OCR");
+                    if (!message.Checking && !reading.TrySetResult(message))
+                        throw new Exception("repeated capture notification");
+                }
                 if (f.Layout.IsResult) onResult.TrySetResult(f.Layout.Kind);
                 if (earlyExit && f.Failure?.Contains("Enter")==true) done.TrySetResult();
                 if (focusPlay != null)
@@ -175,7 +190,15 @@ internal static class PlaybackProbe
                     await Task.Delay(480);
                     if (saves != 0 || onResult.Task.IsCompleted) throw new Exception("background capture");
                     Volatile.Write(ref active,1);
-                    await Task.Delay(165);
+                    if (exitOnReading)
+                    {
+                        var progress = await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        hud.PopulateMessage(progress.Title,progress.Body);
+                        if (!progress.Body.Contains("Enter") || hud.MessagePanel.Visibility != Visibility.Visible)
+                            throw new Exception("missing early exit hint");
+                        Console.WriteLine($"READING {progress.Title} · {progress.Body}");
+                    }
+                    else await Task.Delay(165);
                     source.Source = menu;
                     await Wait(()=>selected>=2);
                     if (saves != 1 || store.Recent(0,false).Count != 1) throw new Exception("missed or duplicate result");

@@ -18,7 +18,7 @@ internal sealed class AppUpdates : IAppUpdates
 {
     internal const string PackageId = "VTrack.App";
     // Set to the exact release version only when stored captures can benefit from new recognition logic.
-    internal const string? RecognitionRelease = null;
+    internal const string? RecognitionRelease = "0.4.16";
     internal static string Version => typeof(AppUpdates).Assembly.GetName().Version!.ToString(3);
     readonly UpdateManager manager;
     UpdateInfo? available;

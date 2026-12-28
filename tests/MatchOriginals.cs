@@ -7,6 +7,78 @@ namespace VTrack.Tests;
 
 internal static partial class Program
 {
+    // The external capture shows the panel, not the table. Render a matching
+    // result from the on-screen scores to exercise pairing and explicit retries.
+    static int LadderStop(Analyzer engine, Catalog db, string[] args)
+    {
+        var cache = new JacketCache(args[1]);
+        db = new Catalog(db.Songs,cache);
+        cache.Load(db,null,null,default).GetAwaiter().GetResult();
+        var cfg = new Preferences { UserNo=7, GameNick=args[3] };
+        using var original = Cv2.ImRead(args[2]);
+        using var table = BoardSample(1920,2,"",true,2,stop:true);
+        Check(engine.Read(table,db,cfg).Result?.ChartSeen != true,"ambiguous title alone cannot identify STOP");
+        using (var cover = new Mat(original,LayoutFinder.Find(original).Field(8,38,41,41)))
+        using (var target = new Mat(table,new Rect(900,574,120,120)))
+        {
+            using var scaled = cover.Resize(target.Size());
+            var visible = new Rect(0,0,120,96);
+            using var src = new Mat(scaled,visible);
+            using var dst = new Mat(target,visible);
+            src.CopyTo(dst);
+            Check(cache.Match(target,summary:true) is { Strong:true, Title:213 },"covered chart strip");
+        }
+        foreach (double light in new[] { 1, .6 })
+        {
+            using var final = table.ConvertScaleAbs(light,0);
+            var summary = engine.Read(final,db,cfg);
+            Check(summary.Rounds?.SingleOrDefault() is { Round:2, Title:213, ChartSeen:true, Jacket.Agrees:true,
+                Left.Raw:992985, Right.Raw:980093 },$"STOP summary {light} {summary.Detail}");
+            foreach (int h in new[] {1440,1080,720})
+            {
+                using var frame = original.Resize(new Size(h*16/9,h),0,0,InterpolationFlags.Area);
+                using var image = frame.ConvertScaleAbs(light,0);
+                var t = new Tracker();
+                t.Context("ladder",0); t.Context("ladder",500);
+                engine.SetLiveCache(true);
+                for (int i=0;i<5;i++)
+                {
+                    var scan = engine.Read(image,db,cfg,verifiedLane:t.VerifiedLane);
+                    Check(scan.Result is { Round:2, Name:"STOP", Button:4, Pattern:"HD", Side:1, Rate:9929,
+                        Breaks:0, Right.Rate:9800, Lead:12892, Jacket.Agrees:true } && (i>0 || scan.Result.Mc==null),
+                        $"STOP panel {h} {light} {scan.Detail}");
+                    t.Observe(scan.Layout,scan.Result,800+i*265);
+                }
+                engine.SetLiveCache(false);
+                if (h==1440) t.ResetVotes(resumeCapture:true);
+                Check(t.ObserveSummary(summary.Layout,summary.Rounds!,h==1080 ? 2200 : 12000).Count==0,"first result");
+                if (h==1080) t.ResetVotes(resumeCapture:true);
+                var play = t.ObserveSummary(summary.Layout,summary.Rounds!,12300).Single();
+                Check(play is { Round:2, Judge:"NM", Mc:true, Raw:992985, Rate:9929, Gear:2 } &&
+                    play.CanAuto(cfg) && play.Complete(db), $"STOP match {h} {light} {play.Reason} {play.Gear}");
+                if (h!=1440) continue;
+                var folder = Scratch();
+                try
+                {
+                    using var store = new Store(folder);
+                    store.Settings = cfg;
+                    var old = play with { Trusted=false, Mc=null, Reason=RoundState.ComboIssue,
+                        Picture=new(image.ImEncode(".png"),1000,"panel"), Summary=new(final.ImEncode(".png"),3000,"summary") };
+                    Check(store.Save(old,db,true,false)!=null && store.Attach(old)==null,"store STOP review");
+                    old = store.Get(old.Id)!.Play;
+                    Check(Recheck.Read(store,db,cfg,old,engine)?.Trusted!=true &&
+                        Recheck.Read(store,db,cfg,old with { Judge=null },engine,true)==null &&
+                        Recheck.Read(store,db,cfg,old with { Gear=3 },engine,true)==null &&
+                        Recheck.Read(store,db,cfg,old,engine,true) is { Trusted:true, Mc:true, Judge:"NM" },
+                        "only restore a verified lane with known judgement");
+                }
+                finally { Clean(folder); }
+            }
+        }
+        Console.WriteLine("PASS STOP panel and simulated table at 1440/1080/720p, full and 60% brightness");
+        return 0;
+    }
+
     static int OpenReveal(Analyzer engine, Catalog db, string[] args)
     {
         var cache = new JacketCache(args[1]);
@@ -25,25 +97,23 @@ internal static partial class Program
                 var tracker = new Tracker();
                 if (i==3)
                 {
-                    Check(layout.Kind==Screen.OpenGroup && LayoutFinder.WaitingForResult(frame,layout) &&
-                        p.AwaitingReveal && !p.CanAuto(cfg),$"O'men waits for controls {h}");
+                    Check(layout.Kind==Screen.OpenGroup && !ResultFooter.Match(frame,layout) &&
+                        p.ValuesVerified && p.CanAuto(cfg),$"O'men complete without controls {h}");
                     if (h==1440) Check(p is { Name:"O'men", Button:4, Pattern:"SC", Rate:9858, Raw:985869,
                         Breaks:7, IdentitySeen:true, Jacket.Agrees:true },"complete numbers on incomplete screen");
-                    for (int n=0;n<15;n++)
-                        Check(tracker.Observe(layout,p,n*360).Count==0,"no timeout fallback");
-                    Check(tracker.Current==null && tracker.Flush()==null,"no animation in review");
-                    Throws<InvalidDataException>(()=>SelectionScore.FromResult(p,cfg,db));
+                    Check(tracker.Observe(layout,p,0).Single().Trusted && tracker.Flush()==null,"complete without controls");
+                    Check(SelectionScore.FromResult(p,cfg,db).Raw==p.Raw,"shortcut without controls");
                     continue;
                 }
                 Check(layout.Kind is Screen.OpenGroup or Screen.OpenDuel or Screen.Team &&
-                    !LayoutFinder.WaitingForResult(frame,layout) && p.OpenControls,$"full result {i} {h}");
+                    ResultFooter.Match(frame,layout) && p.OpenControls,$"full result {i} {h}");
                 if (h==1440 && layout.Kind==Screen.OpenGroup)
                     Check(tracker.Observe(layout,p,0).Single().Trusted && tracker.Flush()==null,"ready on first skippable frame");
                 foreach (var x in new[]{1859,2088,2347})
                 {
                     using var hidden = frame.Clone();
                     Cv2.Rectangle(hidden,layout.Field(x-(layout.Kind==Screen.Team?106:0),1372,55,39),Scalar.Black,-1);
-                    Check(LayoutFinder.WaitingForResult(hidden,layout),$"missing key {x} {h}");
+                    Check(!ResultFooter.Match(hidden,layout),$"missing key {x} {h}");
                 }
             }
             Console.WriteLine($"PASS result evidence {i-2} at 1440/1080/720p");
@@ -74,12 +144,12 @@ internal static partial class Program
                 foreach (var image in new[] {frame,jpeg})
                 {
                     var read = engine.Read(image,db,cfg).Result!;
-                    Check(read is { MainPanel:true, IdentitySeen:true, Jacket.Agrees:true } && read.CanAuto(cfg)==footer &&
+                    Check(read is { MainPanel:true, IdentitySeen:true, Jacket.Agrees:true } && read.CanAuto(cfg) && read.OpenControls==footer &&
                         read.Button==button && read.Pattern==chart && read.Raw==score && read.Rate==score/100 &&
-                        read.Breaks==breaks && read.Mc==(breaks==0) && Tracker.VerifiedOpen(read)==footer,
+                        read.Breaks==breaks && read.Mc==(breaks==0) && Tracker.VerifiedOpen(read),
                         $"open card {i+1} {h}p JPEG={image==jpeg} {read.Reason}");
-                    Check(engine.Read(image,db,shorter).Result is { IdentitySeen:false, Trusted:false },
-                        "a shorter name is not the owner");
+                    Check(engine.Read(image,db,shorter).Result is { IdentitySeen:true, Trusted:true },
+                        "one missing character on a fixed panel");
                     if (chart=="MX" && h==1440 && image==frame)
                     {
                         var folder=Scratch();
@@ -91,9 +161,10 @@ internal static partial class Program
                                 Left=read.Left! with { Nick=cfg.GameNick+"+e",Pattern="SC" },
                                 Picture=new(File.ReadAllBytes(args[3+i]),5000,"result") };
                             Check(store.Save(old,db,true,false)!=null && store.Attach(old)==null,"save clipped MX review");
-                            Check(Recheck.Read(store,db,cfg,old,engine)==null &&
+                            old = store.Get(old.Id)!.Play;
+                    Check(Recheck.Read(store,db,cfg,old,engine)?.Trusted!=true &&
                                 Recheck.Read(store,db,cfg,old with { Pattern="HD" },engine,true)==null &&
-                                Recheck.Read(store,db,cfg,old with { StableReadings=1 },engine,true)==null &&
+                                Recheck.Read(store,db,cfg,old with { StableReadings=0 },engine,true)==null &&
                                 Recheck.Read(store,db,cfg,old,engine,true) is { IdentitySeen:true, Trusted:true, Pattern:"MX" },
                                 "repair only a reproduced short-label misread with enough observations");
                         }

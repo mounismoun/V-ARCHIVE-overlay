@@ -274,6 +274,7 @@ internal sealed partial class Store : IDisposable
     // The play, a possible promotion from review, and the single upload job are atomic.
     public LedgerRow? Save(Play p, Catalog catalog, bool review, bool auto, bool replaceReview = false, bool visibleResult = false)
     {
+        if (p.Rewind && !Settings.SaveRewind) return null;
         if (p.Conflict) { review = true; p = p with { Trusted = false, Reason = p.SongCheck }; }
         if (review && !p.HasReading) return null;
         lock (gate)

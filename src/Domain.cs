@@ -77,7 +77,7 @@ internal sealed class Catalog
         return possible.Length == 0 || (possible.Length > 1 && possible[0].Diff == possible[1].Diff)
             ? (null, false) : (possible[0].Song, false);
     }
-    private static int Distance(string a, string b)
+    internal static int Distance(string a, string b)
     {
         Span<int> v = stackalloc int[b.Length + 1];
         for (int i = 0; i < v.Length; i++) v[i] = i;
@@ -120,6 +120,7 @@ internal record Preferences
     public int Gear { get; init; }
     public int Side { get; init; }
     public bool AvoidGear { get; init; }
+    public bool SaveRewind { get; init; } = true;
     public bool ShowOverlay { get; init; } = true;
     public CaptureMode CaptureMode { get; init; }
     public int SelectionKey { get; init; } = 0x2D; // VK_INSERT
@@ -163,10 +164,13 @@ internal record Play
     public int Leader { get; init; }
     public bool ChartSeen { get; init; }
     public string? ChartDetail { get; init; }
+    public bool Rewind { get; init; }
+    public bool PositionVerified { get; init; }
     public bool IdentitySeen { get; init; }
     public bool ResultsMatched { get; init; }
     public string Player { get; init; } = "";
     public string? Evidence { get; init; }
+    [JsonIgnore] public Capture.ResultTiming? Timing { get; init; }
     [JsonIgnore] public ImageProof? Picture { get; init; }
     [JsonIgnore] public ImageProof? Summary { get; init; }
     [JsonIgnore] public int LaneReading { get; init; }
@@ -174,6 +178,8 @@ internal record Play
     [JsonIgnore] public bool AmbiguousSide { get; init; }
     [JsonIgnore] public bool JudgeClash { get; init; }
     [JsonIgnore] public bool BadgeTextSeen { get; init; }
+    [JsonIgnore] public bool ValuesVerified { get; init; }
+    [JsonIgnore] public bool OpenReady => OpenControls || ValuesVerified;
     [JsonIgnore] public bool OpenControls { get; init; }
     [JsonIgnore] public bool OpenPower { get; init; }
     [JsonIgnore] public bool OpenClippedMx { get; init; }
@@ -206,16 +212,17 @@ internal record Play
                 (Judge != null && Left?.Rate != null && Right?.Rate != null))
         : Rate != null && (Title != null || (Button != null && Pattern != null && Raw / 100 == Rate));
     public bool CanAuto(Preferences cfg) => Profile == cfg.Profile && Profile > 0 && Trusted && !Conflict && !AwaitingReveal &&
+        (!Rewind || cfg.SaveRewind && !Battle && Mc == false && Raw > 0 && Raw / 100 == Rate && Breaks >= 0) &&
         (MatchMode != "team" || OpenMatch && Judge == "NM" && Raw > 0 && Rate > 0 && Breaks != null && Mc == (Breaks == 0)) &&
         Source == "live" && !Reviewed && Ended && Format.Judges.Contains(Judge) &&
-        (!Battle || (Side is 1 or 2 && IdentitySeen && !string.IsNullOrWhiteSpace(Player) &&
+        (!Battle || (Side is 1 or 2 && IdentitySeen && (OpenMatch && PositionVerified || !string.IsNullOrWhiteSpace(Player)) &&
             string.Equals(Player.Trim().Normalize(), cfg.GameNick.Trim().Normalize(), StringComparison.OrdinalIgnoreCase) &&
             (OpenMatch ? Raw.HasValue && Raw / 100 == Rate : ResultsMatched && MatchId != null && MatchMode is "vs" or "ladder")));
     [JsonIgnore] public string ChartLabel => $"{Button?.ToString() ?? "?"}B  {Pattern ?? "?"}  ·  {Format.Judge(Judge)}";
-    [JsonIgnore] public string Combo => Rate == 10000 && Mc == true ? "PERFECT PLAY" : Mc == true ? "MAX COMBO" : Breaks.HasValue ? $"BREAK {Breaks}" : Mc == false ? "CLEAR" : "미확인";
+    [JsonIgnore] public string Combo => Rewind ? $"리와인드 · BREAK {Breaks}" : Rate == 10000 && Mc == true ? "PERFECT PLAY" : Mc == true ? "MAX COMBO" : Breaks.HasValue ? $"BREAK {Breaks}" : Mc == false ? "CLEAR" : "미확인";
     [JsonIgnore] public bool Improved => Rate != null && (Prior == null || Rate > Prior || Mc == true && PriorMc == false);
     [JsonIgnore] public string Change => Rate == null ? "—" : Prior == null ? "비교 기록 없음" : Rate > Prior ? Format.Delta(Rate - Prior) : Mc == true && PriorMc == false ? "첫 MC" : Format.Delta(Rate - Prior);
-    [JsonIgnore] public string Fingerprint => $"{Title}/{Button}/{Pattern}/{Judge}/{Rate}/{Mc}/{Breaks}/{Round}/{Side}/{Raw}/{Left?.Rate}/{Right?.Rate}/{Left?.Breaks}/{Right?.Breaks}";
+    [JsonIgnore] public string Fingerprint => $"{Title}/{Button}/{Pattern}/{Judge}/{Rate}/{Mc}/{Breaks}/{Rewind}/{Round}/{Side}/{Raw}/{Left?.Rate}/{Right?.Rate}/{Left?.Breaks}/{Right?.Breaks}";
     public bool Complete(Catalog db) => Ended && (!Battle || Side is 1 or 2 && (OpenMatch || Round is >= 1 and <= 9))
         && db.Get(Title)?.ChartAt(Button, Pattern) != null && Format.Buttons.Contains(Button ?? 0)
         && Format.Patterns.Contains(Pattern) && Format.Judges.Contains(Judge) && Rate is >= 0 and <= 10000 && Mc.HasValue

@@ -7,11 +7,14 @@ internal static partial class LayoutFinder
     // of participating teams can change the width of the summary columns.
     static bool TeamBoard(Mat img, Layout layout)
     {
-        if (White(img,layout.Field(210,105,440,104)) < .035 ||
-            !HasEdges(img,layout.Field(1596,105,125,125)) ||
-            !HasEdges(img,layout.Field(1734,124,600,45))) return false;
+        var title = layout.Field(210,105,440,104);
+        double gain = ResultLight.Gain(img,title);
+        if (White(img,title,gain) < .035 ||
+            !HasEdges(img,layout.Field(1596,105,125,125),gain) ||
+            !HasEdges(img,layout.Field(1734,124,600,45),gain)) return false;
         using var band = new Mat(img,layout.Field(210,396,2140,26));
         using var small = band.Resize(new Size(535,7));
+        if (gain > 1) small.ConvertTo(small,-1,gain);
         using var mask = new Mat();
         using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect,new Size(88,1));
         bool Rule(Scalar low,Scalar high)
@@ -30,6 +33,8 @@ internal static partial class LayoutFinder
     {
         using var gutter = new Mat(img,layout.Field(120,535,90,765));
         using var strip = gutter.Resize(new Size(90,765));
+        double gain = ResultLight.Gain(img,layout);
+        if (gain > 1) strip.ConvertTo(strip,-1,gain);
         using var mask = new Mat();
         Cv2.InRange(strip,new Scalar(0,145,175),new Scalar(125,255,255),mask);
         using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect,new Size(7,5));
@@ -88,36 +93,28 @@ internal sealed partial class Analyzer
         var breaks = RedNumber(counter) ?? Number(counter,4);
         var (mc,badgeOk) = Badge(stamp,breaks,rate);
         string name = ReadCardName(nick) ?? Nickname(nick,cfg.GameNick);
-        bool own = SelectSide(cfg with { Side = 0 },name,"") == 1;
+        bool own = !NameConflict(name,cfg.GameNick);
         using var line = Field("SONG",1732,124,615,45);
         using var artist = Field("ARTIST",1732,170,615,34);
         using var cover = Field("JACKET",1599,107,120,120);
         var text = FindSong(line,artist,db);
-        var song = Identify(text,cover,db);
-        // The English/Korean OCR models may return no title for a kanji-only song.
-        // Only accept a strong jacket corroborated by a unique, exact composer credit.
-        if (text.Song == null && song is { Song: { } candidate, Jacket: { Conflict: false } jacket })
-        {
-            var credit = Catalog.Key(candidate.Composer);
-            bool Matches(Reading r) => r.Confidence >= .85 && Catalog.Key(r.Text) == credit;
-            if (credit.Length >= 5 && Matches(Ko.Read(artist)) &&
-                (Matches(En.Read(artist)) || Matches(Ko.Read(artist,invert:true))) &&
-                db.Songs.Count(s => Catalog.Key(s.Composer) == credit) == 1)
-                song = song with { Certain = true, Jacket = jacket with { Agrees = true }, Issue = null };
-        }
+        var song = IdentifyOnline(text,cover,artist,db);
         var errors = new List<string>();
-        if (!own) errors.Add("YOU 행의 게임 닉네임");
         if (!song.Certain) errors.Add(song.Issue ?? "곡명");
         if (!keyOk) errors.Add("버튼");
         if (!patternOk) errors.Add("난이도");
         if (song.Song?.ChartAt(button,pattern) == null) errors.Add("채보");
         if (raw / 100 != rate) errors.Add("개인 정확도·원점수");
         if (!badgeOk || breaks == null) errors.Add(ReviewIssues.Combo(breaks,rate));
-        bool revealed = LayoutFinder.OpenRevealed(img,layout);
+        bool revealed = ResultFooter.Match(img,layout);
+        bool verified = song.Jacket?.Agrees == true && errors.Count == 0;
+        if (!own) errors.Add("YOU 행의 게임 닉네임");
+        bool ready = revealed || verified;
         var play = new Play
         {
             Profile = cfg.Profile, MatchMode = "team", OpenMatch = true, MainPanel = true,
-            Ended = revealed, AwaitingReveal = !revealed, OpenControls = revealed,
+            Ended = ready, AwaitingReveal = !ready, OpenControls = revealed,
+            PositionVerified = true, ValuesVerified = verified,
             Title = song.Song?.Title, Name = song.Song?.Name ?? song.Label, Jacket = song.Jacket,
             Judge = "NM", Button = button, Pattern = pattern, Rate = rate, Raw = raw, Breaks = breaks, Mc = mc,
             Left = new(name,rate,breaks,button,pattern,raw,mc), Side = 1, Player = cfg.GameNick,

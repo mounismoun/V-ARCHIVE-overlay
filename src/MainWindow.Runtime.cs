@@ -41,8 +41,10 @@ public partial class MainWindow
         playing = f.Width > 0;
         Ui(() =>
         {
+            var lastReading = lastFeed?.Progress;
             lastFeed = f;
             if (f.Layout.Kind == Recognition.Screen.Loading || f.InPlay || f.Hwnd == 0 ||
+                f.Progress != null && lastReading == null && sendingSelection?.IsCompleted != false ||
                 notice?.ResultOnly == true && !f.Layout.IsResult && !f.Suspended) notice = null;
             UpdateShortcut();
             if (f.Failure != null) ShowNotice("화면 인식 확인 필요",f.Failure,resultOnly:f.Layout.IsResult);
@@ -72,7 +74,7 @@ public partial class MainWindow
     void OnSave(Play p)
     {
         var cfg = preferences;
-        if (p.Profile <= 0) return;
+        if (p.Profile <= 0 || p.Rewind && !cfg.SaveRewind) return;
         var db = catalog;
         p = p with { Session = sessionId };
         bool valid = p.Complete(db) && p.CanAuto(cfg);
@@ -82,9 +84,12 @@ public partial class MainWindow
             var row = store.Save(p,db,!valid,valid,visibleResult:true);
             if (row == null) return;
             string? warning = store.Attach(row.Play);
+            long saved = Environment.TickCount64;
             Ui(() =>
             {
+                long dispatched = Environment.TickCount64;
                 if (preferences.Profile != row.Play.Profile) return;
+                if (lastFeed?.Progress != null) lastFeed = lastFeed with { Progress = null };
                 if (!editAccount)
                 {
                     notice = null;
@@ -94,7 +99,10 @@ public partial class MainWindow
                     else if (row.Status != States.Review) HideNotice(this,new RoutedEventArgs());
                 }
                 if (warning != null) ProblemMessage(warning);
-                RefreshPlay(row.Play.Id); DrawOverlay();
+                DrawOverlay();
+                if (p.Timing is { } timing && result.Id == row.Play.Id && overlay.IsVisible)
+                    _ = timing.WriteLatest(store.Root,saved,dispatched,Environment.TickCount64);
+                RefreshPlay(row.Play.Id);
             });
         }
         catch (Exception ex)
@@ -130,6 +138,14 @@ public partial class MainWindow
             string key = $"message/{msg.Until}/{msg.Title}";
             if (hudKey != key) { overlay.PopulateMessage(msg.Title,msg.Text); hudKey = key; }
             overlay.Place(Desktop.Client(feed.Hwnd),pref,Desktop.GetDpiForWindow(feed.Hwnd),default);
+            return;
+        }
+        if (pref.ShowOverlay && !editAccount && feed is { Progress: { } reading, Width: > 0 } &&
+            reading.Visible(pref.Profile,now) && feed.Hwnd != 0 && Desktop.GetForegroundWindow() == feed.Hwnd)
+        {
+            string key = reading.Checking ? "checking" : "reading";
+            if (hudKey != key) { overlay.PopulateMessage(reading.Title,reading.Body); hudKey = key; }
+            overlay.Place(Desktop.Client(feed.Hwnd),pref,Desktop.GetDpiForWindow(feed.Hwnd),feed.Layout);
             return;
         }
         if (pref.ShowOverlay && !editAccount && feed is { Layout.Kind: Recognition.Screen.Loading, SelectedSong: { } track, Width: > 0 } &&

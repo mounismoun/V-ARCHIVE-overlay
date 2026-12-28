@@ -17,7 +17,7 @@ internal static partial class Program
         {
             NoteRequests++;
             if (Offline) throw new HttpRequestException();
-            return Task.FromResult<string?>(MainWindow.Changes0415);
+            return Task.FromResult<string?>(MainWindow.Changes0416);
         }
         public string? Target = "1.2.3";
         public Task<string?> Check(CancellationToken ct)
@@ -56,7 +56,7 @@ internal static partial class Program
             using var data = new Store(folder);
             data.Settings = new Preferences { UserNo = 7, GameNick = "PLAYER" };
             data.Dark = true;
-            var updater = new TestUpdates { Target = "0.4.15" };
+            var updater = new TestUpdates { Target = "0.4.16" };
             bool running = true;
             var w = new MainWindow(data,true,new Archive.Api(new Fake()),updater,() => running);
             void Press(System.Windows.Controls.Button b) =>
@@ -74,7 +74,7 @@ internal static partial class Program
                 "startup checks once without downloading");
             Render((System.Windows.FrameworkElement)w.Content,images,"offer");
             Press(w.OfferNotes);
-            Check(w.NotesPanel.IsVisible && w.NotesBody.Text.Contains("DJMAX") && updater.Downloads == 0,"preview only");
+            Check(w.NotesPanel.IsVisible && w.NotesBody.Text.Contains("하단 키") && updater.Downloads == 0,"preview only");
             Render((System.Windows.FrameworkElement)w.Content,images,"release-notes");
             Press(w.NotesClose);
             Press(w.InstallUpdate);
@@ -90,7 +90,7 @@ internal static partial class Program
             Check(!w.UpdateBar.IsVisible && w.AppVersion.Text.Contains(AppUpdates.Version),"defer and show version");
             updater.Offline = true;
             Press(w.CurrentNotes);
-            Check(w.NotesBody.Text.Contains("DJMAX"),"offline notes for installed build");
+            Check(w.NotesBody.Text.Contains("하단 키"),"offline notes for installed build");
             Press(w.NotesClose);
             Press(w.CheckUpdate);
             Wait(() => w.CheckUpdate.IsEnabled);

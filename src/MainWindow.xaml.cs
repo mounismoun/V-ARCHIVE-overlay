@@ -321,7 +321,7 @@ public partial class MainWindow : Window
         DetailCover.Source = r.Jacket;
         DetailRate.Text = r.Rate + (p.Raw == null ? "" : $"     ·     {p.Raw:N0}점");
         DetailBest.Text = p.Prior == null ? "비교 기록 없음" : $"{(p.RemoteBasis ? "V-ARCHIVE" : "로컬")}    {Format.Rate(p.Prior)}     {r.Change}";
-        DetailCombo.Text = r.Combo + (p.Breaks == 0 ? "     ·     BREAK 0" : "");
+        DetailCombo.Text = r.Combo + (!p.Rewind && p.Breaks == 0 ? "     ·     BREAK 0" : "");
         DetailState.Text = r.Status;
         DetailNote.Text = string.Join("  ·  ",new[] { r.Note,p.Evidence }.Where(v => !string.IsNullOrWhiteSpace(v)));
         bool has = Pictures(p).Count > 0;

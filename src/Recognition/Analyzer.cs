@@ -10,6 +10,26 @@ internal sealed partial class Analyzer : IDisposable
     private readonly Lazy<LineReader> korean = new(() => new("korean"));
     private LineReader En => english.Value;
     private LineReader Ko => korean.Value;
+    bool parallelPair;
+    internal void SetLiveCache(bool active, bool result = false)
+    {
+        parallelPair = active && result && Environment.ProcessorCount >= 8;
+        if (active || english.IsValueCreated) En.ReuseText = active;
+        if (active || korean.IsValueCreated) Ko.ReuseText = active;
+    }
+
+    // Only overlap independent models when both reads are required. Each model
+    // already uses two threads. Keep live gameplay and lower-core PCs sequential.
+    (Reading English, Reading Korean) ReadPair(Mat line, double stretch = 1)
+    {
+        if (!parallelPair) return (En.Read(line,stretch:stretch), Ko.Read(line,stretch:stretch));
+        var englishRead = Task.Run(() => En.Read(line,stretch:stretch));
+        Reading en, ko;
+        try { ko = Ko.Read(line,stretch:stretch); }
+        finally { en = englishRead.GetAwaiter().GetResult(); } // join before the Mat can be disposed
+        return (en,ko);
+    }
+
     public void Dispose()
     {
         if (english.IsValueCreated) En.Dispose();
@@ -18,6 +38,8 @@ internal sealed partial class Analyzer : IDisposable
     public Analysis Read(Mat bgr, Catalog catalog, Preferences prefs, Layout? found = null, Func<int?,int>? verifiedLane = null, Predicate<int>? wanted = null)
     {
         Layout layout = found ?? LayoutFinder.Find(bgr, prefs.Gear);
+        using var corrected = ResultLight.Correct(bgr,layout);
+        bgr = corrected ?? bgr;
         List<Region> boxes = [];
         if (layout.Kind == Screen.Team) return ReadTeam(bgr, layout, catalog, prefs);
         if (layout.Kind is Screen.OpenDuel or Screen.OpenGroup) return ReadOpen(bgr, layout, catalog, prefs);
@@ -117,6 +139,15 @@ internal sealed partial class Analyzer : IDisposable
             using var breakBox = Field("BREAK", 1438, 229, 119, 46);
             using var badge = Field("MC", 1340, 632, 132, 154);
             var song = Identify(FindSong(title, composer, catalog), cover, catalog);
+            if (!song.Certain && song.Jacket?.Agrees == true && title.Height < 32)
+            {
+                // A flash crossing small text can merge strokes after fade correction.
+                // Keep the same title and require the normal exact OCR votes again.
+                using var larger = title.Resize(new Size(),2,2,InterpolationFlags.Cubic);
+                var retry = FindSong(larger,composer,catalog);
+                if (retry.Certain && retry.Song?.Title == song.Jacket.Title)
+                    song = song with { Certain = true };
+            }
             var (button, buttonOk) = Button(keys);
             var (pattern, patternOk) = Pattern(patternBox);
             using var stars = Field("LEVEL", 1083, 111, 540, 32);
@@ -128,9 +159,9 @@ internal sealed partial class Analyzer : IDisposable
             }
             var acc = Rate(rateBox);
             var raw = RawScore(rawBox, acc.Value);
-            bool revealed = LayoutFinder.FreestyleRevealed(bgr, layout);
+            bool controls = ResultFooter.Match(bgr, layout);
             var breaks = RedNumber(breakBox);
-            if (revealed && breaks == null)
+            if (breaks == null)
             {
                 // Enter can dim the entire frame before the full-brightness sample arrives.
                 // Only recover a faded counter if both separate BREAK fields agree.
@@ -138,6 +169,15 @@ internal sealed partial class Analyzer : IDisposable
                 if (FadedBreak(breakBox) is int n && FadedBreak(details) == n) breaks = n;
             }
             var (mc, badgeOk) = Badge(badge, breaks, acc.Value);
+            // The game already applied the penalty to both displayed values.
+            // BREAK 0 by itself is not a rewind indicator.
+            var panel = layout.Field(1970,296,302,46);
+            panel.X += layout.Edge;
+            boxes.Add(new Region("REWIND SUPPORT",panel));
+            using var support = new Mat(bgr,panel);
+            bool rewind = Catalog.Key(En.Read(support).Text) == "REWINDSUPPORT" ||
+                Catalog.Key(Ko.Read(support).Text) == "REWINDSUPPORT";
+            if (rewind) (mc, badgeOk) = (false, breaks != null && acc.Value < 10000);
             var reasons = new List<string>();
             if (song.Song == null || !song.Certain) reasons.Add(song.Issue ?? "곡명");
             if (!buttonOk) reasons.Add("버튼");
@@ -146,7 +186,9 @@ internal sealed partial class Analyzer : IDisposable
             if (chart == null) reasons.Add("채보");
             else if (level != chart.Level) reasons.Add("레벨");
             if (acc.Value == null || !acc.Certain || raw == null || raw.Value / 100 != acc.Value) reasons.Add("정확도·원점수");
-            if (mc == null || !badgeOk) reasons.Add(ReviewIssues.Combo(breaks, acc.Value));
+            if (mc == null || !badgeOk || breaks == null) reasons.Add(ReviewIssues.Combo(breaks, acc.Value));
+            bool verified = reasons.Count == 0 && song.Jacket?.Agrees == true && raw > 0;
+            bool revealed = controls || verified;
             var play = new Play
             {
                 Profile = prefs.Profile,
@@ -160,6 +202,8 @@ internal sealed partial class Analyzer : IDisposable
                 Raw = raw,
                 Breaks = breaks,
                 Mc = mc,
+                Rewind = rewind,
+                ValuesVerified = verified,
                 Ended = revealed,
                 Gear = layout.Gear,
                 AwaitingReveal = !revealed,
@@ -238,7 +282,8 @@ internal sealed partial class Analyzer : IDisposable
     {
         using var mask = TrimInk(line, 180, Math.Max(2, line.Height / 7), true);
         using var crop = TrimInk(line, 165, Math.Max(2, line.Height / 5));
-        var reads = new List<Reading> { En.Read(mask), Ko.Read(mask) };
+        var initial = ReadPair(mask);
+        var reads = new List<Reading> { initial.English, initial.Korean };
         string? composer = null;
         (Song? Song, bool Exact) Match(Reading read)
         {
@@ -247,8 +292,7 @@ internal sealed partial class Analyzer : IDisposable
             if (composer == null)
             {
                 using var shortArtist = TrimInk(artist, 86, 4);
-                var ko = Ko.Read(shortArtist);
-                var en = En.Read(shortArtist);
+                var (en,ko) = ReadPair(shortArtist);
                 composer = ko.Confidence > en.Confidence ? ko.Text : en.Text;
             }
             return db.Resolve(read.Text, composer);
@@ -256,18 +300,21 @@ internal sealed partial class Analyzer : IDisposable
         var matches = reads.Select(Match).ToList();
         if (!matches[0].Exact || !matches[1].Exact || line.Height < 22 || reads.Any(r => r.Confidence < .75))
         {
-            reads.Add(Ko.Read(crop));
-            reads.Add(En.Read(crop));
+            var cropped = ReadPair(crop);
+            reads.Add(cropped.Korean);
+            reads.Add(cropped.English);
             using var soft = TrimInk(line, 158, Math.Max(2, line.Height / 6), true);
-            reads.Add(En.Read(soft));
-            reads.Add(Ko.Read(soft));
+            var softened = ReadPair(soft);
+            reads.Add(softened.English);
+            reads.Add(softened.Korean);
             // Long titles can cross the selection artwork or be tightly kerned on RESULT.
             // Keep full-title, exact agreement and conflict checks across all variants.
             if (crop.Width >= 9 * crop.Height && reads.Any(r => r.Text.Length >= 18))
             {
                 reads.Add(En.Read(crop, invert:true));
-                reads.Add(En.Read(crop, stretch:1.25));
-                reads.Add(Ko.Read(crop, stretch:1.25));
+                var wide = ReadPair(crop,stretch:1.25);
+                reads.Add(wide.English);
+                reads.Add(wide.Korean);
             }
             matches.AddRange(reads.Skip(2).Select(Match));
         }
@@ -290,7 +337,7 @@ internal sealed partial class Analyzer : IDisposable
     (int? Value, bool Certain) Button(Mat img)
     {
         static int? Parse(Reading r) => Regex.Match(r.Text.ToUpperInvariant(), @"^\s*([4568])\s*B?\s*$") is { Success: true } m ? int.Parse(m.Groups[1].Value) : null;
-        var a = En.Read(img); var b = Ko.Read(img);
+        var (a,b) = ReadPair(img);
         int? n = Parse(a), k = Parse(b);
         return (n ?? k, n != null && n == k && Math.Max(a.Confidence, b.Confidence) > .85);
     }
@@ -312,7 +359,7 @@ internal sealed partial class Analyzer : IDisposable
         bool isPink = Cv2.CountNonZero(pink) > img.Total() * .07;
         int x = Math.Max(1, img.Width / 22), y = Math.Max(1, img.Height / 8);
         using var line = new Mat(img, new Rect(x, y, img.Width - 2 * x, img.Height - 2 * y));
-        var a = En.Read(line); var b = Ko.Read(line);
+        var (a,b) = ReadPair(line);
         string? p = Parse(a.Text), q = Parse(b.Text);
         if (isPink && (p == null || p == "SC") && (q == null || q == "SC")) return ("SC", p == "SC" || q == "SC");
         if (p != null && p == q) return (p, Math.Max(a.Confidence, b.Confidence) > .76);
@@ -336,8 +383,7 @@ internal sealed partial class Analyzer : IDisposable
     }
     (int? Value, bool Certain) Rate(Mat img)
     {
-        var a = En.Read(img);
-        var b = Ko.Read(img);
+        var (a,b) = ReadPair(img);
         int? x = ParseRate(a.Text), y = ParseRate(b.Text);
         if (x != null && x == y) return (x, Math.Max(a.Confidence, b.Confidence) > .9);
         using var binary = new Mat();
@@ -354,7 +400,7 @@ internal sealed partial class Analyzer : IDisposable
     }
     int? Number(Mat img, int digits)
     {
-        var a = Ko.Read(img); var b = En.Read(img);
+        var (b,a) = ReadPair(img);
         foreach (var r in new[] { a, b }.OrderByDescending(x => x.Confidence))
         {
             if (r.Confidence >= .7 && r.Text.Length <= digits && r.Text.All(char.IsAsciiDigit) && int.TryParse(r.Text, out int n)) return n;

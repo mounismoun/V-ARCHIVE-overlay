@@ -141,7 +141,8 @@ public partial class MainWindow
             try
             {
                 if (cfg.Profile != preferences.Profile || editAccount ||
-                    Desktop.GetForegroundWindow() != frame.Hwnd || score.ResultId != null && cfg.GameNick != preferences.GameNick)
+                    Desktop.GetForegroundWindow() != frame.Hwnd || score.Rewind && !preferences.SaveRewind ||
+                    score.ResultId != null && cfg.GameNick != preferences.GameNick)
                     throw new InvalidDataException("게임 창이나 설정이 변경되어 등록을 취소했습니다.");
                 ShowNotice("V-ARCHIVE 전송 중",score.Detail,30);
                 updated = await sync.SendSelection(score,cfg,catalog,ct);

@@ -11,12 +11,12 @@ internal sealed record JacketProgress(int Ready, int Total, int Fetched, int Fai
 
 internal sealed class JacketCache(string folder)
 {
-    internal sealed record Tile(BitmapSource Image, float[] Feature);
+    internal sealed record Tile(BitmapSource Image, float[] Feature, float[]? Summary);
     // One background writer publishes snapshots for the capture and UI threads.
     volatile Dictionary<int, Tile> tiles = [];
     public int Count => tiles.Count;
     public BitmapSource? Image(int? id) => id.HasValue ? tiles.GetValueOrDefault(id.Value)?.Image : null;
-    public JacketMatch? Match(Mat region) => JacketMatcher.Find(region, tiles);
+    public JacketMatch? Match(Mat region, bool summary = false) => JacketMatcher.Find(region, tiles,summary);
 
     static Tile? Decode(byte[] data)
     {
@@ -32,7 +32,7 @@ internal sealed class JacketCache(string folder)
             if (mat.Empty()) return null;
             using var thumb = mat.Resize(new Size(120,120), 0, 0, InterpolationFlags.Area);
             var feature = JacketMatcher.Feature(thumb);
-            return feature == null ? null : new Tile(MonitorLoop.Bitmap(thumb), feature);
+            return feature == null ? null : new Tile(MonitorLoop.Bitmap(thumb), feature, JacketMatcher.Feature(thumb,summary:true));
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or FormatException or
             OpenCVException or System.Runtime.InteropServices.COMException) { return null; }

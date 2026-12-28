@@ -83,6 +83,10 @@ internal static class Recheck
         if (image.Empty()) return null;
         var scan = analyzer.Read(image,catalog,cfg);
         var read = scan.Result;
+        if (read?.Rewind == true && !cfg.SaveRewind || p.Rewind && read?.Rewind != true) return null;
+        if (explicitRetry && read is { Rewind:true, ValuesVerified:true } && !p.Battle &&
+            p.Mc == null && p.Title == read.Title && p.Breaks == read.Breaks)
+            p = p with { Mc = read.Mc };
         // Older builds could lose both fields together on the Enter fade. Fill only
         // missing values on explicit retry of a fully verified, otherwise identical play.
         if (explicitRetry && !p.Battle && !p.Conflict && p.Ended && !p.AwaitingReveal &&
@@ -123,13 +127,15 @@ internal static class Recheck
             explicitRetry && p.StableReadings >= 1 && p.Title == read.Title &&
             (Tracker.VerifiedFrame(read) || Tracker.VerifiedOpen(read) && p.MainPanel == read.MainPanel && !p.Conflict);
         bool recoverCard = explicitRetry && enough && CanRecoverOpenCard(p,read);
-        bool verified = p.Ended && !p.AwaitingReveal && p.Round == null && enough && read.Trusted && read.Jacket?.Agrees == true &&
+        bool ready = p.Ended && !p.AwaitingReveal || explicitRetry && read.ValuesVerified;
+        bool verified = ready && p.Round == null && enough && read.Trusted && read.Ended && read.Jacket?.Agrees == true &&
             !p.Conflict && (p.Title == null || p.Title == read.Title) &&
             (!p.Battle || recoverCard || p.IdentitySeen && read.IdentitySeen && p.Player == read.Player);
         if (clipped && !(verified && recoverCard)) return null;
         if (!verified && p.Conflict) return null;
         if (verified && recoverCard) p = p with { IdentitySeen = true, Left = read.Left, Pattern = read.Pattern };
-        var next = p with { Title = read.Title, Name = read.Name, Jacket = read.Jacket, Trusted = verified };
+        if (verified) p = p with { Ended = true, AwaitingReveal = false, PositionVerified = read.PositionVerified };
+        var next = p with { Rewind = read.Rewind, Title = read.Title, Name = read.Name, Jacket = read.Jacket, Trusted = verified };
         var reason = p.Battle ? p.Reason : read.Reason;
         if (!p.Battle && read.Jacket?.Agrees != true) reason = (reason + "\n곡명과 재킷 일치 여부 확인 필요").Trim();
         return next with { Reason = verified ? "" : ReviewIssues.Describe(next, reason) };
@@ -137,10 +143,10 @@ internal static class Recheck
 
     static bool CanRecoverOpenCard(Play p, Play read) =>
         p is { OpenMatch:true, MainPanel:true, Side:1, Round:null, MatchMode:"", Trusted:false,
-               Left:not null, Right:null, Jacket.Agrees:true, StableReadings:>=1 } &&
-        read is { OpenMatch:true, MainPanel:true, Side:1, OpenPower:true, IdentitySeen:true, Left:not null } &&
-        p.Title == read.Title && p.Jacket.Title == p.Title && p.Player == read.Player &&
-        Analyzer.HasNamePrefix(p.Left.Nick,p.Player) &&
+               Left:not null, Right:null, Conflict:false, StableReadings:>=1 } &&
+        read is { OpenMatch:true, MainPanel:true, Side:1, PositionVerified:true, IdentitySeen:true, Left:not null } &&
+        p.Title == read.Title && (p.Jacket == null || p.Jacket.Title == p.Title) && p.Player == read.Player &&
+        !Analyzer.NameConflict(p.Left.Nick,p.Player) &&
         p.Pattern == p.Left.Pattern && (p.Left with { Nick = read.Left.Nick, Pattern = read.Pattern }) == read.Left;
 
     // Only supply the single missing field. The caller independently checks the
@@ -150,10 +156,17 @@ internal static class Recheck
         switch (p.Reason)
         {
             case RoundState.ComboIssue when p is { ChartSeen:true, Breaks:0, Mc:null, Gear:1 or 2 or 3,
-                    Judge:"HD" or "MX" } && read.Judge == p.Judge:
+                    Judge:"NM" or "HD" or "MX" } &&
+                    (p.Judge == "NM" ? read.Judge == null && read.CleanGap : read.Judge == p.Judge):
+                // NM must have been established live. Only restore the missing combo,
+                // using the same brightness correction as the scoreboard reader.
                 var other = p.Side == 1 ? read.Right : read.Left;
-                if (analyzer.RateLane(image,layout,read.Rate,other?.Rate) != p.Gear ||
-                    !analyzer.WhiteFinish(image,layout with { Gear = p.Gear },[])) return null;
+                using (var corrected = ResultLight.Correct(image,layout))
+                {
+                    var frame = corrected ?? image;
+                    if (analyzer.RateLane(frame,layout,read.Rate,other?.Rate) != p.Gear ||
+                        !analyzer.WhiteFinish(frame,layout with { Gear = p.Gear },[])) return null;
+                }
                 return p with { Mc = true };
             case RoundState.JudgeIssue when p.ChartSeen && p.Judge == null && read.Judge == null && read.CleanGap:
                 return p with { Judge = "NM" };

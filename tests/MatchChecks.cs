@@ -10,6 +10,15 @@ internal static partial class Program
 {
     static void MatchChecks(Play sample)
     {
+        var cfg = new Preferences { UserNo = 7, GameNick = "test" };
+        foreach (var kind in new[] { Screen.Round, Screen.MatchResult })
+        {
+            Check(MonitorLoop.CanReadCaptured(kind,1,2,cfg,cfg),"process queued match frame after blur");
+            Check(!MonitorLoop.CanReadCaptured(kind,1,2,cfg,cfg with { UserNo=8 }) &&
+                !MonitorLoop.CanReadCaptured(kind,1,2,cfg,cfg with { GameNick="other" }) &&
+                !MonitorLoop.CanReadCaptured(kind,1,2,cfg,cfg with { Gear=2 }),"reject stale match evidence");
+        }
+        Check(!MonitorLoop.CanReadCaptured(Screen.Select,1,2,cfg,cfg),"no shortcut while unfocused");
         var blank = new Tracker();
         var result = new Layout(Screen.Freestyle, new(0, 0, 1920, 1080), 0);
         var other = new Layout(Screen.Other, default, 0);
@@ -79,6 +88,11 @@ internal static partial class Program
             first ??= pos;
             Check(pos == first && pos.X == 16, "fixed overlay corner");
         }
+        var progress = new ResultProgress(7,Screen.OpenGroup,150,false);
+        Check(progress.Visible(7,150) && !progress.Visible(9,160) && !progress.Visible(7,5150),
+            "reading progress belongs to one profile and expires");
+        Check(progress.Body.Contains("Enter") && !(progress with { Checking=true }).Body.Contains("Enter"),
+            "no early exit advice while comparing additional frames");
         var hud = new ResultStatus();
         var queued = new LedgerRow(sample,States.Pending,"");
         hud.Saved(queued, 50);
@@ -105,7 +119,6 @@ internal static partial class Program
         hud.Saved(queued with { Status=States.Review },9800);
         Check(!hud.Visible(9900),"no unverified HUD");
         var open = sample with { OpenMatch = true, Side = 1, Raw = 995761, Player = "test" };
-        var cfg = new Preferences { UserNo = 7, GameNick = "test" };
         Check(!open.CanAuto(cfg) && (open with { IdentitySeen = true }).CanAuto(cfg),"verified open match only");
         Check(!start.CanAuto(cfg),"round cannot auto-upload");
     }

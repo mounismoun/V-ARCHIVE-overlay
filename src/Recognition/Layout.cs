@@ -17,7 +17,7 @@ internal readonly record struct Layout(Screen Kind, Rect Frame, int Gear, int Ed
     }
     public static bool SingleResult(Screen kind) => kind is Screen.Freestyle or Screen.OpenDuel or Screen.OpenGroup or Screen.Team;
     public bool IsResult => SingleResult(Kind) || Kind == Screen.MatchResult;
-    public string Label => Kind switch { Screen.Freestyle => "프리스타일 결과", Screen.Round => "래더 · VS", Screen.Select => "선곡", Screen.Loading => "곡 로딩", Screen.OpenDuel => "오픈 매치 · 2인", Screen.OpenGroup => "오픈 매치 · 다인", Screen.Team => "팀 매치 결과", Screen.MatchResult => "래더 · VS 결과", _ => "결과 대기" };
+    public string Label => Kind switch { Screen.Freestyle => "프리스타일 결과", Screen.Round => "래더 · VS", Screen.Select => "선곡", Screen.Loading => "곡 로딩", Screen.OpenDuel => "오픈 매치 · 2인", Screen.OpenGroup => "오픈 매치 · 개인 결과", Screen.Team => "팀 매치 결과", Screen.MatchResult => "래더 · VS 결과", _ => "결과 대기" };
 }
 
 internal static partial class LayoutFinder
@@ -32,15 +32,20 @@ internal static partial class LayoutFinder
             {
                 if (Selection(img, r)) return r with { Kind = Screen.Select };
                 if (TeamBoard(img, r)) return r with { Kind = Screen.Team };
-                if (ScorePanel(img, r, 626) && ScorePanel(img, r, 1933))
+                if (ScorePanel(img, r, 626,out _) && ScorePanel(img, r, 1933,out _))
                     return r with { Kind = Screen.OpenDuel };
-                if (ScorePanel(img, r, 490) && HasEdges(img, r.Field(1070, 152, 420, 85))
-                    && HasEdges(img, r.Field(1070, 746, 420, 85)))
+                // A solo room uses the same large left card. The entire opponent
+                // area can be empty, and its contrast depends on the song artwork.
+                if (ScorePanel(img, r, 490,out var groupGain) &&
+                    HasEdges(img,r.Field(390,896,200,46),groupGain) &&
+                    (HasEdges(img,r.Field(283,238,420,84),groupGain) ||
+                     HasEdges(img,r.Field(940,19,80,80),groupGain)))
                     return r with { Kind = Screen.OpenGroup };
-                if (White(img, r.Field(1186, 806, 188, 47)) < .075 || White(img, r.Field(1044, 950, 472, 110)) < .08) continue;
-                if (White(img, r.Field(102, 38, 72, 90, true)) < .11 || !HasEdges(img, r.Field(124, 314, 322, 37, true))) continue;
-                if (HasEdges(img, r.Field(1045, 907, 130, 40)) && HasEdges(img, r.Field(938, 108, 136, 38)) &&
-                    BreakLabel(img,r)) return r;
+                double gain = ResultLight.Gain(img,r);
+                if (White(img, r.Field(1186, 806, 188, 47),gain) < .075 || White(img, r.Field(1044, 950, 472, 110),gain) < .08) continue;
+                if (White(img, r.Field(102, 38, 72, 90, true),gain) < .11 || !HasEdges(img, r.Field(124, 314, 322, 37, true),gain)) continue;
+                if (HasEdges(img, r.Field(1045, 907, 130, 40),gain) && HasEdges(img, r.Field(938, 108, 136, 38),gain) &&
+                    BreakLabel(img,r,gain)) return r;
             }
         }
         return RoundOrPlay(img, gear);
@@ -63,74 +68,29 @@ internal static partial class LayoutFinder
     }
 
     // Bright notes and BGA can light up both numeric regions during play.
-    static bool BreakLabel(Mat img, Layout r)
+    static bool BreakLabel(Mat img, Layout r,double gain)
     {
         var rect = r.Field(1430,228,130,86);
         if (!Inside(img,rect)) return false;
         using var box = new Mat(img,rect);
         using var mask = new Mat();
-        Cv2.InRange(box,new Scalar(0,0,120),new Scalar(115,135,255),mask);
+        Cv2.InRange(box,new Scalar(0,0,120/gain),new Scalar(115/gain,135/gain,255),mask);
         return Cv2.CountNonZero(mask) > .015 * box.Total();
     }
 
-    // The same three keycaps appear further left on the team scoreboard.
-    // Check the dark margin above each key so bright scenery cannot pass on its own.
-    internal static bool OpenRevealed(Mat img, Layout r)
-    {
-        bool Key(int x, int width, int offset)
-        {
-            var box = r.Field(x,1376,width,32);
-            box.X += offset;
-            var above = r.Field(x,1364,width,8);
-            above.X += offset;
-            return HasEdges(img,box) && White(img,box) > .25 && White(img,above) < .12;
-        }
-        int space = r.Kind == Screen.Team ? 1753 : 1859;
-        bool Footer(int offset) => Key(space+488,53,offset) && Key(space+229,32,offset) && Key(space,53,offset);
-        return Footer(0) || r.Edge != 0 && Footer(r.Edge);
-    }
-
-    internal static bool WaitingForResult(Mat img, Layout r) => r.Kind switch
-    {
-        Screen.OpenDuel or Screen.OpenGroup or Screen.Team => !OpenRevealed(img,r),
-        Screen.Freestyle => !FreestyleRevealed(img,r),
-        _ => false
-    };
-
-    // The central score appears before the controls, DJ POWER number and MC stamp.
-    // Check the actual bottom keycaps, not the always-visible DJ POWER label.
-    internal static bool FreestyleRevealed(Mat img, Layout r)
-    {
-        bool Key(int x, int width, int offset, int y)
-        {
-            var rect = r.Field(x, y, width, 41);
-            rect.X += offset;
-            if (!HasEdges(img,rect)) return false;
-            using var roi = new Mat(img,rect);
-            using var mask = new Mat();
-            Cv2.InRange(roi,Scalar.All(128),Scalar.All(255),mask);
-            return Cv2.CountNonZero(mask) > .16 * roi.Total();
-        }
-        // The navigation strip can slide down while the completed result fades on Enter.
-        bool Footer(int offset) => Key(2375,62,offset,1371) && Key(2134,42,offset,1371) ||
-            Key(2375,62,offset,1394) && Key(2134,42,offset,1394);
-        bool controls = Footer(0) || r.Edge != 0 && Footer(r.Edge);
-        var power = r.Field(1220, 1211, 160, 46);
-        bool digits = White(img, power) > .018 && HasEdges(img, power);
-        return controls || digits && HasEdges(img, r.Field(127, 382, 125, 100, true));
-    }
-
-    private static bool ScorePanel(Mat img, Layout r, int cx)
+    private static bool ScorePanel(Mat img, Layout r, int cx,out double gain)
     {
         // Large score, SCORE label, button strip and a red BREAK counter above it.
-        if (White(img, r.Field(cx - 198, 1007, 396, 85)) < .093 ||
-            White(img, r.Field(cx - 207, 962, 137, 37)) < .065 ||
-            White(img, r.Field(cx - 204, 1115, 68, 39)) < .12) return false;
+        var score = r.Field(cx - 198, 1007, 396, 85);
+        gain = ResultLight.Gain(img,score);
+        if (White(img,score,gain) < .093 ||
+            White(img, r.Field(cx - 207, 962, 137, 37),gain) < .065 ||
+            White(img, r.Field(cx - 204, 1115, 68, 39),gain) < .12) return false;
         var box = r.Field(cx + 161, 335, 117, 50);
         if (!Inside(img, box)) return false;
         using var count = new Mat(img, box);
         using var red = new Mat();
-        Cv2.InRange(count, new Scalar(0, 0, 152), new Scalar(126, 155, 255), red);
+        Cv2.InRange(count, new Scalar(0, 0, 152/gain), new Scalar(126/gain, 155/gain, 255), red);
         return Cv2.CountNonZero(red) > count.Total() * .017;
     }
 
@@ -157,29 +117,32 @@ internal static partial class LayoutFinder
             yield return new Layout(Screen.Freestyle, new Rect(box.X * w / 320, box.Y * h / 180, box.Width * w / 320, box.Height * h / 180), 0);
     }
 
-    internal static double White(Mat img, Rect rect)
+    internal static double White(Mat img, Rect rect, double gain = 1)
     {
         if (!Inside(img, rect)) return 0;
         using var roi = new Mat(img, rect);
         using var mask = new Mat();
-        Cv2.InRange(roi, new Scalar(171, 171, 171), Scalar.All(255), mask);
+        Cv2.InRange(roi, Scalar.All(171/gain), Scalar.All(255), mask);
         return Cv2.CountNonZero(mask) / (double)roi.Total();
     }
     internal static bool Inside(Mat img, Rect r) => r.X >= 0 && r.Y >= 0 && r.Width > 0 && r.Height > 0 && r.Right <= img.Width && r.Bottom <= img.Height;
-    internal static bool HasEdges(Mat img, Rect rect)
+    internal static bool HasEdges(Mat img, Rect rect,double gain = 1)
     {
         if (!Inside(img, rect)) return false;
         using var roi = new Mat(img, rect);
         using var grey = new Mat();
         Cv2.CvtColor(roi, grey, ColorConversionCodes.BGR2GRAY);
         Cv2.MeanStdDev(grey, out var _, out var s);
-        return s.Val0 > 13;
+        return s.Val0 * gain > 13;
     }
     static Layout RoundOrPlay(Mat img, int gear)
     {
         double scale = Math.Min(1, 540d / img.Height);
         using var small = new Mat();
         Cv2.Resize(img, small, new Size(), scale, scale, InterpolationFlags.Linear);
+        int observedGear = LocateGear(small);
+        double gain = ResultLight.MatchGain(small);
+        if (gain > 1) small.ConvertTo(small,-1,gain);
         using var hsv = new Mat();
         Cv2.CvtColor(small, hsv, ColorConversionCodes.BGR2HSV);
         using var saturated = new Mat();
@@ -192,7 +155,6 @@ internal static partial class LayoutFinder
         using var red = new Mat();
         Cv2.InRange(small, new Scalar(18, 0, 150), new Scalar(136, 100, 255), red);
         Cv2.FindContours(red, out Point[][] bars, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
-        int observedGear = LocateGear(small);
         int g = gear != 0 ? gear : observedGear;
         if (img.Width > img.Height && SummaryBars(small).Any())
             return new Layout(Screen.MatchResult, new Rect(0, 0, img.Width, img.Height), 0);
@@ -207,7 +169,7 @@ internal static partial class LayoutFinder
             if (x + w > img.Width + 0.025 * w || y + h > img.Height + .025 * h) continue;
             var frame = new Rect(x, y, Math.Min(w, img.Width - x), Math.Min(h, img.Height - y));
             var lay = new Layout(Screen.Round, frame, gear);
-            if (!PanelFields(img,lay)) continue;
+            if (!PanelFields(img,lay,gain)) continue;
             if (panel is { } seen)
             {
                 if (Math.Abs(seen.Frame.X - x) > w * .08 || Math.Abs(seen.Frame.Y - y) > h * .06)
@@ -219,7 +181,7 @@ internal static partial class LayoutFinder
         // The entire ROUND bar can disappear. Locate the SCORE LEAD disc and
         // verify the two chips, both name/score rows and the chart above it.
         if (panel == null)
-            foreach (var candidate in DiscPanels(img,small,scale,g))
+            foreach (var candidate in DiscPanels(img,small,scale,g,gain))
             {
                 if (panel != null) return new Layout(Screen.Other,new Rect(0,0,img.Width,img.Height),g);
                 panel = candidate;
@@ -227,11 +189,11 @@ internal static partial class LayoutFinder
         if (panel != null) return panel.Value;
         return new Layout(Screen.Other, new Rect(0, 0, img.Width, img.Height), g) { ObservedGear = observedGear };
     }
-    static bool PanelFields(Mat img, Layout lay) =>
-        HasEdges(img,lay.Field(21,331,185,32)) && White(img,lay.Field(83,161,61,32)) >= .24 &&
-        HasChip(img,lay.Field(89,341,50,20),false) && HasChip(img,lay.Field(88,374,52,23),true);
+    static bool PanelFields(Mat img, Layout lay, double gain) =>
+        HasEdges(img,lay.Field(21,331,185,32),gain) && White(img,lay.Field(83,161,61,32),gain) >= .24 &&
+        HasChip(img,lay.Field(89,341,50,20),false,gain) && HasChip(img,lay.Field(88,374,52,23),true,gain);
 
-    static IEnumerable<Layout> DiscPanels(Mat img, Mat small, double scale, int gear)
+    static IEnumerable<Layout> DiscPanels(Mat img, Mat small, double scale, int gear, double gain)
     {
         using var mask = new Mat();
         Cv2.InRange(small,Scalar.All(180),Scalar.All(255),mask);
@@ -248,7 +210,7 @@ internal static partial class LayoutFinder
             if (!Inside(img,area)) continue;
             using var crop = new Mat(img,area);
             using var white = new Mat();
-            Cv2.InRange(crop,Scalar.All(180),Scalar.All(255),white);
+            Cv2.InRange(crop,Scalar.All(180/gain),Scalar.All(255),white);
             var disc = Cv2.BoundingRect(white);
             double cx = area.X+disc.X+disc.Width*.5, cy = area.Y+disc.Y+disc.Height*.5;
             foreach (var (diameter,centerY) in new[] { (96,200), (102,201) })
@@ -258,9 +220,9 @@ internal static partial class LayoutFinder
                     (int)Math.Round(228*s),(int)Math.Round(407*s));
                 if (!Inside(img,rect)) continue;
                 var candidate = new Layout(Screen.Round,rect,gear);
-                if (!PanelFields(img,candidate) || !HasChip(img,candidate.Field(92,347,44,9),false) ||
-                    !HasChip(img,candidate.Field(92,381,44,10),true) || !HasEdges(img,candidate.Field(9,307,208,22)) ||
-                    !HasEdges(img,candidate.Field(52,36,167,17)) || !HasEdges(img,candidate.Field(6,86,23,16))) continue;
+                if (!PanelFields(img,candidate,gain) || !HasChip(img,candidate.Field(92,347,44,9),false,gain) ||
+                    !HasChip(img,candidate.Field(92,381,44,10),true,gain) || !HasEdges(img,candidate.Field(9,307,208,22),gain) ||
+                    !HasEdges(img,candidate.Field(52,36,167,17),gain) || !HasEdges(img,candidate.Field(6,86,23,16),gain)) continue;
                 yield return candidate;
                 break;
             }
@@ -288,13 +250,13 @@ internal static partial class LayoutFinder
                 White(img, header) > .032 && header.Top + c.Width * .64 < img.Height) yield return header;
         }
     }
-    static bool HasChip(Mat img, Rect r, bool red)
+    static bool HasChip(Mat img, Rect r, bool red, double gain)
     {
         if (!Inside(img, r)) return false;
         using var roi = new Mat(img, r);
         using var mask = new Mat();
-        if (red) Cv2.InRange(roi, new Scalar(0, 0, 82), new Scalar(140, 81, 255), mask);
-        else Cv2.InRange(roi, new Scalar(0, 120, 152), new Scalar(144, 255, 255), mask);
+        if (red) Cv2.InRange(roi, new Scalar(0, 0, 82/gain), new Scalar(140/gain, 81/gain, 255), mask);
+        else Cv2.InRange(roi, new Scalar(0, 120/gain, 152/gain), new Scalar(144/gain, 255, 255), mask);
         return Cv2.CountNonZero(mask) > roi.Total() * .055;
     }
     // Search for two long vertical lane edges with a common horizontal judgement line in the lower third.

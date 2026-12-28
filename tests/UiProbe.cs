@@ -116,6 +116,9 @@ internal static partial class Program
         w.LimitInput.Text = "10000"; Click(w.ApplyStorage);
         Check(s.Settings.LimitMb == 10000, "set upper limit through settings");
         w.LimitInput.Text = "2000"; Click(w.ApplyStorage);
+        Check(w.RewindSwitch.IsChecked == true && s.Settings.SaveRewind,"rewind enabled by default");
+        w.RewindSwitch.IsChecked = false; Check(!s.Settings.SaveRewind,"disable rewind");
+        w.RewindSwitch.IsChecked = true; Check(s.Settings.SaveRewind,"enable rewind");
         w.OverlaySwitch.IsChecked = false; Check(!s.Settings.ShowOverlay,"turn overlay off");
         w.Toast.Visibility = Visibility.Collapsed;
         w.ShowNotice("V-ARCHIVE 갱신 완료","DIE IN   ·   6B SC   ·   99.57%");
@@ -178,8 +181,12 @@ internal static partial class Program
             Click(w.ResetHistory);
             Check(w.PlayCount.Text == "12","clear empty history");
             var first = (Row)w.HistoryList.Items[0];
+            w.HistoryList.SelectedItem = first;
             w.ShowDetails(first);
             Render(root,folder,"detail"+tag);
+            var surface = (Border)w.HistoryList.Template.FindName("ListSurface",w.HistoryList);
+            Check(!w.HistoryList.IsEnabled && surface.Background == w.HistoryList.FindResource("Bg") &&
+                Find<ScrollViewer>(w.HistoryList).First().CanContentScroll,"disabled list retains theme and scrolling "+tag);
             var chart = Find<Button>(w.Details).First(b => Equals(b.Content,"성장 추이 보기"));
             Click(chart);
             Render(root,folder,"growth"+tag);
@@ -276,6 +283,14 @@ internal static partial class Program
         overlay.PopulateLoading(loading);
         Open(overlay);
         Check(overlay.Scores.Visibility == Visibility.Collapsed && overlay.Song.Text == loading.Name, "loading overlay has no scores");
+        foreach (bool checking in new[]{false,true})
+        {
+            var progress = new ResultProgress(7,Recognition.Screen.Freestyle,100,checking);
+            overlay.PopulateMessage(progress.Title,progress.Body);
+            overlay.Height = overlay.Card.Height;
+            Render((FrameworkElement)overlay.Content,folder,checking ? "checking" : "reading");
+            Check(overlay.MessagePanel.IsVisible && overlay.MessageBody.ActualHeight <= 42,"reading HUD fits");
+        }
         overlay.PopulateMessage("선곡 기록 전송 실패","현재 960×540에서는 선곡 기록의 작은 숫자를 검증할 수 없습니다. 1280×720 이상으로 변경해 주세요.");
         Check(overlay.MessagePanel.IsVisible && !overlay.RecordPanel.IsVisible,"diagnostic HUD");
         overlay.Height = overlay.Card.Height;
@@ -304,13 +319,12 @@ internal static partial class Program
             old.Attach(item);
             var upgraded = new MainWindow(old,true,new Archive.Api(fake));
             Open(upgraded);
-            Check(!upgraded.RetryPrompt.IsVisible && !old.RecordVersion(9,AppUpdates.Version),"no prompt for UX-only update");
-            upgraded.CheckReviewPrompt("1.0.0","1.0.0");
+            Check(!old.RecordVersion(9,AppUpdates.Version),"upgrade recorded");
             Check(upgraded.RetryPrompt.IsVisible && upgraded.RetryMessage.Text.Contains("미확인 기록이 1건") &&
                 upgraded.RetryMessage.Text.Contains("인식 기능이 개선된 경우"),"conditional prompt on recognition update");
             Render((FrameworkElement)upgraded.Content,folder,"retry-home");
             Click(upgraded.DismissRetry);
-            upgraded.CheckReviewPrompt("1.0.0","1.0.0");
+            upgraded.CheckReviewPrompt(AppUpdates.Version,AppUpdates.RecognitionRelease);
             Check(!upgraded.RetryPrompt.IsVisible,"no repeated prompt");
             upgraded.CheckReviewPrompt("1.0.1","1.0.0");
             Check(!upgraded.RetryPrompt.IsVisible,"older recognition marker does not trigger on later UX release");

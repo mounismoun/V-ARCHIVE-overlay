@@ -21,10 +21,12 @@ internal static partial class Program
             void Line(string text,int x,int top,int w,int h,Brush? b=null) => Label(dc,text,x,top,w,h,b ?? Brushes.White);
             Box(Brushes.Black,0,0,2560,1440);
             foreach (var (x,w) in new[] { (1753,53),(1982,32),(2241,53) })
-            {
                 Box(Brushes.LightGray,x,1376,w,32);
-                Box(Brushes.Black,x+10,1385,w-20,14);
-            }
+            Line("Space",1758,1385,43,17,Brushes.Black);
+            Line("F9",1989,1385,18,14,Brushes.Black);
+            Box(Brushes.Black,2272,1385,3,11);
+            Box(Brushes.Black,2260,1393,14,3);
+            for (int i=0;i<8;i++) Box(Brushes.Black,2257+i,1394-i*2/3,1,1+i*2/3*2);
             Line("VICTORY",212,116,412,80);
             Box(Brushes.Gray,1600,106,120,120);
             Box(Brushes.Blue,1620,146,60,60);
@@ -83,6 +85,11 @@ internal static partial class Program
             using var sample = TeamSample(width,width == 1280 ? 0 : width == 1920 ? 2 : 5,"active");
             var a = engine.Read(sample,db,cfg);
             Check(a.Layout.Kind == Screen.Team && a.Layout.IsResult && new Capture.Feed(0,"",Layout:a.Layout).ShortcutScreen,"team layout");
+            using var gate = new ResultStability();
+            Check(gate.Waiting(sample,a.Layout,0,out _) && !gate.Waiting(sample,a.Layout,40,out _),"team waits for stable pair");
+            using var hidden = sample.Clone();
+            Cv2.Rectangle(hidden,a.Layout.Field(1980,1374,36,36),Scalar.Black,-1);
+            Check(gate.Waiting(hidden,a.Layout,80,out _) && gate.Waiting(sample,a.Layout,120,out _),"missing F9 resets pair");
             var p = a.Result ?? throw new InvalidOperationException($"team {width} {a.Detail}");
             Check(p is { Title:461, Button:5, Pattern:"SC", Judge:"NM", Breaks:3, Mc:false, Raw:986178, Rate:9861, Category:"팀 매치" }
                 && p.CanAuto(cfg) && p.Complete(db),$"team {width} {a.Detail} {p.Left} {p.Reason}");

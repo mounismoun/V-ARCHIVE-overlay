@@ -10,7 +10,7 @@ namespace VTrack.Tests;
 internal static partial class Program
 {
     // Test geometry and real OCR with artificial text, not recordings of players.
-    static Mat BoardSample(int width, int position, string judge, bool summary,int round = 1)
+    static Mat BoardSample(int width, int position, string judge, bool summary,int round = 1,bool noBreak = false,bool stop = false)
     {
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
@@ -24,17 +24,17 @@ internal static partial class Program
             if (summary)
             {
                 dc.PushTransform(new TranslateTransform(800,200));
-                for(int i = 1; i<=round; i++)
+                for(int i = stop ? 2 : 1; i<=round; i++)
                 {
                     dc.PushTransform(new TranslateTransform(0,300*(i-1)));
                     Box(red,0,0,320,28);
                     Line($"ROUND {i}",112,6,96,16);
                     Box(Brushes.White,0,28,320,28);
-                    Line("DIE IN",131,34,58,15,Brushes.Black);
-                    Line("6B",103,175,22,15);
-                    Line("SC",166,175,24,15);
-                    Line("932615",-134,120,168,33);
-                    Line("916564",285,120,168,33);
+                    Line(stop ? "STOP" : "DIE IN",131,34,58,15,Brushes.Black);
+                    Line(stop ? "4B" : "6B",103,175,22,15);
+                    Line(stop ? "HD" : "SC",166,175,24,15);
+                    Line(stop ? "992985" : "932615",-134,120,168,33);
+                    Line(stop ? "980093" : "916564",285,120,168,33);
                     dc.Pop();
                 }
             }
@@ -69,7 +69,7 @@ internal static partial class Program
                 Box(red,92,378,44,12);
                 Line("93.26%",25,344,53,12,Brushes.Gold);
                 Line("91.65%",153,344,53,12,Brushes.Gold);
-                Line("1",48,378,8,12,Brushes.Red);
+                Line(noBreak ? "0" : "1",48,378,8,12,Brushes.Red);
                 Line("3",169,378,8,12,Brushes.Red);
                 dc.Pop();
             }
@@ -82,16 +82,55 @@ internal static partial class Program
         return pixels.CvtColor(ColorConversionCodes.BGRA2BGR);
     }
 
+    static void RoundCacheChecks(Analyzer live,Catalog db,Preferences cfg)
+    {
+        using var reference = new Analyzer();
+        live.SetLiveCache(true);
+        Play Compare(Mat frame,Preferences preferences)
+        {
+            var before = reference.Read(frame,db,preferences);
+            var after = live.Read(frame,db,preferences);
+            var a = before.Result!;
+            var b = after.Result!;
+            Check(before.Layout.Kind == Screen.Round && before.Layout == after.Layout &&
+                a == (b with { Id=a.Id,At=a.At }) && before.Detail == after.Detail &&
+                before.Regions.SequenceEqual(after.Regions),"cached and uncached round evidence must match");
+            return b;
+        }
+
+        using var normal = BoardSample(1920,2,"HD",false,noBreak:true);
+        var left = cfg with { Gear=1 };
+        Check(Compare(normal,left) is { Breaks:0, Ended:false, Round:1, Judge:"HD" },"pre-finish");
+        // Keep the scoreboard unchanged. Only the verified player's lane flashes.
+        using var finish = normal.Clone();
+        Cv2.Rectangle(finish,new OpenCvSharp.Rect(286,238,80,44),Scalar.Yellow,-1);
+        Cv2.Rectangle(finish,new OpenCvSharp.Rect(210,288,232,215),Scalar.Cyan,-1);
+        Cv2.Rectangle(finish,new OpenCvSharp.Rect(222,361,205,82),Scalar.White,-1);
+        Check(Compare(finish,left) is { Ended:true, Mc:true },"one-frame finish outside the panel");
+        Check(!Compare(normal,left).Ended,"finish does not leak into next frame");
+        Check(!Compare(finish,left with { Gear=3 }).Ended,"opponent's lane");
+        Check(Compare(normal,left with { GameNick="RIVAL" }) is { Side:2,Breaks:3 },"resolve identity again");
+        using var changed = BoardSample(1920,2,"MX",false,2);
+        Check(Compare(changed,left) is { Breaks:1, Ended:false, Round:2, Judge:"MX" },"changed round, judgement and BREAK");
+        using var blank = BoardSample(1920,2,"masked",false,-1);
+        Check(Compare(blank,left) is { Round:null, Judge:null },"missing header and badge");
+        live.SetLiveCache(false);
+        Console.WriteLine("PASS round cache parity and single-frame finish");
+    }
+
     static int BattleOcr()
     {
         using var engine = new Analyzer();
         var cfg = new Preferences { UserNo=7,GameNick="PLAYER" };
         var db = Catalog.Load();
+        RoundCacheChecks(engine,db,cfg);
         int passed=0, total=0;
         foreach(int width in new[] {1280,1920,2560})
         {
             using var final = BoardSample(width,2,"",true);
+            engine.SetLiveCache(false);
             var summary = engine.Read(final,db,cfg);
+            engine.SetLiveCache(true);
             var row = summary.Result;
             Console.WriteLine($"summary {width}: {summary.Detail} {row?.ChartLabel} chart={row?.ChartSeen}");
             foreach(var (pos,judge) in new[] { (1,"HD"),(2,"MX"),(3,"NM"),(2,"masked"),

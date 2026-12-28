@@ -49,9 +49,13 @@ internal sealed class RoundState(string match, int attempt, string mode)
         rowVotes = 0;
         emitted = "pending";
     }
-    public void Interrupt()
+    public void Interrupt(bool resumeCapture)
     {
-        normalVotes = rowVotes = 0;
+        normalVotes = 0;
+        // Retain a verified first table observation for the same attempt only.
+        // Pair still requires a second identical row and checks both scores.
+        if (!resumeCapture || rowVotes != 1 || Last is not { ChartSeen:true, IdentitySeen:true })
+            rowVotes = 0;
         if (sideVotes < 2) sideVotes = 0;
     }
     public void ResetIdentity()

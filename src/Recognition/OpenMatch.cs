@@ -3,17 +3,22 @@ namespace VTrack.Recognition;
 
 internal sealed partial class Analyzer
 {
-    internal static bool HasNamePrefix(string observed, string expected) =>
-        !string.IsNullOrWhiteSpace(expected) &&
-        observed.Trim().Normalize().StartsWith(expected.Trim().Normalize(), StringComparison.OrdinalIgnoreCase);
+    // Only use this on a panel independently located by the game UI.
+    internal static bool NameConflict(string observed, string expected)
+    {
+        var a = Catalog.Key(observed);
+        var b = Catalog.Key(expected);
+        if (a.Length == 0 || b.Length == 0 || a == b) return false;
+        if (Math.Min(a.Length,b.Length) == 1) return a.Length == b.Length;
+        return Catalog.Distance(a,b) * 5 > Math.Max(a.Length,b.Length) * 3;
+    }
 
     // A decorated profile can add arbitrary letters after the name. Never trim to
     // the configured length: a different player's name can start the same way.
     string OpenNickname(Mat strip, string expected)
     {
         var full = Nickname(strip, expected);
-        if (full.Length == 0 || full.Equals(expected,StringComparison.OrdinalIgnoreCase) ||
-            !HasNamePrefix(full,expected)) return full;
+        if (expected.Length == 0 || full.Equals(expected,StringComparison.OrdinalIgnoreCase)) return full;
 
         using var card = strip.Resize(new Size(304,30));
         using var gold = new Mat();
@@ -54,6 +59,29 @@ internal sealed partial class Analyzer
         return full;
     }
 
+    Identification IdentifyOnline((Song? Song,string Label,bool Certain) text,Mat cover,Mat artist,Catalog db)
+    {
+        var song = Identify(text,cover,db);
+        // The English/Korean OCR models may return no title for a kanji-only song.
+        // Only accept a strong jacket corroborated by a unique, exact composer credit.
+        if (text.Song == null && song is { Song: { } candidate, Jacket: { Conflict: false } jacket })
+        {
+            var credit = Catalog.Key(candidate.Composer);
+            bool Matches(Reading r) => r.Confidence >= .85 && Catalog.Key(r.Text) == credit;
+            bool Confirm(Mat line) => Matches(Ko.Read(line)) &&
+                (Matches(En.Read(line)) || Matches(Ko.Read(line,invert:true)));
+            if (credit.Length < 5 || db.Songs.Count(s => Catalog.Key(s.Composer) == credit) != 1) return song;
+            if (!Confirm(artist))
+            {
+                // Discard the empty tail of the wide artist field before the OCR model scales it.
+                using var tight = TrimInk(artist,86,Math.Max(2,artist.Height/6));
+                if (!Confirm(tight)) return song;
+            }
+            song = song with { Certain = true, Jacket = jacket with { Agrees = true }, Issue = null };
+        }
+        return song;
+    }
+
     Analysis ReadOpen(Mat img, Layout layout, Catalog catalog, Preferences prefs)
     {
         bool group = layout.Kind == Screen.OpenGroup;
@@ -69,13 +97,13 @@ internal sealed partial class Analyzer
         using var artist = Field("ARTIST", 1030, 63, 725, 34);
         using var cover = Field("JACKET", 940, 19, 80, 80);
         var text = FindSong(line, artist, catalog);
-        var song = Identify(text, cover, catalog);
+        var song = IdentifyOnline(text,cover,artist,catalog);
         if (song.Jacket == null && catalog.Jackets?.Count > 0)
         {
             // Older result screens placed the same jacket higher in the header.
             boxes.RemoveAt(boxes.Count - 1);
             using var alternate = Field("JACKET", 940, 5, 80, 80);
-            song = Identify(text, alternate, catalog);
+            song = IdentifyOnline(text,alternate,artist,catalog);
         }
         bool clippedMx = false;
         (SideResult Data, bool Local, bool Certain) Panel(int cx, int header)
@@ -119,7 +147,7 @@ internal sealed partial class Analyzer
             }
             bool local = Catalog.Key(En.Read(power).Text) == "DJPOWER" || Catalog.Key(Ko.Read(power).Text) == "DJPOWER";
             string name = OpenNickname(nick, prefs.GameNick);
-            bool certain = keyOk && patternOk && badgeOk && raw != null && raw / 100 == pct && count != null;
+            bool certain = keyOk && patternOk && badgeOk && raw > 0 && raw / 100 == pct && count != null;
             return (new(name, rate, count, keys, chart, raw, mc), local, certain);
         }
         var l = Panel(group ? 490 : 626, 107);
@@ -127,25 +155,34 @@ internal sealed partial class Analyzer
         int marked = group ? 1 : l.Local == r.Local ? 0 : l.Local ? 1 : 2;
         int named = SelectSide(prefs with { Side = 0 }, l.Data.Nick, r.Data?.Nick ?? "");
         int side = group ? 1 : SelectSide(prefs, l.Data.Nick, r.Data!.Nick);
-        if (!group && prefs.Side == 0 && named == 0) side = marked;
+        if (!group && named == 0 && (prefs.Side == 0 || prefs.Side == marked)) side = marked;
         if (marked != 0 && side != marked) side = 0;
         var own = side == 1 ? l.Data : side == 2 ? r.Data : null;
-        bool trusted = own != null && side == named && named == marked && song.Certain &&
-            (side == 1 ? l.Certain : r.Certain) && song.Song?.ChartAt(own.Button, own.Pattern) != null;
-        bool revealed = LayoutFinder.OpenRevealed(img,layout);
+        bool located = side > 0 && side == marked;
+        bool identity = located && own != null && !NameConflict(own.Nick,prefs.GameNick);
+        bool personalScore = located && own != null && (side == 1 ? l.Certain : r.Certain);
+        bool certain = personalScore && song.Certain && song.Song?.ChartAt(own!.Button,own.Pattern) != null;
+        bool revealed = ResultFooter.Match(img,layout);
+        // Retain a complete personal panel for review even if the title could not be
+        // verified before exit. Only a matching jacket can bypass the footer for upload.
+        bool verified = personalScore && (song.Jacket?.Agrees == true ||
+            group && l.Local && !song.Certain && song.Jacket?.Conflict != true);
+        bool ready = revealed || verified;
+        bool trusted = ready && identity && certain;
         var play = new Play
         {
-            Profile = prefs.Profile, OpenMatch = true, MainPanel = group, Ended = revealed, AwaitingReveal = !revealed,
+            Profile = prefs.Profile, OpenMatch = true, MainPanel = group, Ended = ready, AwaitingReveal = !ready,
+            PositionVerified = located, ValuesVerified = verified,
             Jacket = song.Jacket,
             Title = song.Song?.Title, Name = song.Song?.Name ?? song.Label, Judge = "NM",
             Button = own?.Button, Pattern = own?.Pattern, Rate = own?.Rate, Breaks = own?.Breaks,
             Mc = own?.Mc, Raw = own?.Raw, Left = l.Data, Right = r.Data, Side = side,
-            IdentitySeen = side > 0 && named == side && marked == side, Player = prefs.GameNick,
+            IdentitySeen = identity, Player = prefs.GameNick,
             Trusted = trusted,
             OpenPower = side == 1 ? l.Local : side == 2 && r.Local,
             OpenClippedMx = clippedMx,
             OpenControls = revealed,
-            Reason = song.Issue ?? (trusted ? "" : side == 0 ? "본인 기록 선택 필요" : named == 0 ? "게임 닉네임과 본인 기록 확인" : "오픈 매치 기록 확인")
+            Reason = song.Issue ?? (trusted ? "" : side == 0 ? "본인 기록 선택 필요" : !identity ? "게임 닉네임과 본인 기록 확인" : "오픈 매치 기록 확인")
         };
         return new(layout, play, boxes, $"{play.Name} · {play.ChartLabel} · {Format.Rate(play.Rate)}");
     }

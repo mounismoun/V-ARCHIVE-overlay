@@ -73,6 +73,18 @@ internal sealed partial class Analyzer
                 using var inset = Crop("JACKET", 101, 78, 117, 117);
                 identified = Identify((text.Song, names[0].Text, text.Exact), inset, catalog);
             }
+            // A result row has no composer. For duplicate titles require both
+            // the exact name and a strong jacket match. Pair still checks the
+            // specific song ID against the in-game panel.
+            if (text.Song == null)
+            {
+                var candidate = identified.Song;
+                if (candidate == null && catalog.Jackets?.Match(cover,summary:true) is { Strong:true } hit)
+                    candidate = catalog.Get(hit.Title);
+                if (candidate != null && names.Any(r => r.Confidence >= .8 &&
+                    Catalog.Key(r.Text) == Catalog.Key(candidate.Name)))
+                    identified = new(candidate,candidate.Name,true,new(candidate.Title,candidate.Name,true,false),null);
+            }
             var song = identified.Song;
             var button = Button(key).Value;
             var pattern = SummaryPattern(diff);

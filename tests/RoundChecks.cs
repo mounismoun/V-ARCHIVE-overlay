@@ -51,6 +51,30 @@ internal static partial class Program
             t.Context(tag,10); t.Context(tag,300); return t;
         }
         foreach (var mode in new[] { "ladder","vs" })
+        {
+            var capture = Mode(mode);
+            capture.Observe(b,Panel(1),500);
+            capture.Observe(b,Panel(1),800);
+            Check(capture.ObserveSummary(s,[Score(1)],1000).Count==0,"one table cannot confirm a match");
+            capture.ResetVotes(resumeCapture:true);
+            var changed = Score(1) with { Left=new("",null,null,Raw:932616) };
+            Check(capture.ObserveSummary(s,[changed],11000).Count==0 &&
+                capture.ObserveSummary(s,[Score(1)],11300).Count==0,"refocus cannot combine different scores");
+            capture.ResetVotes(resumeCapture:true);
+            Check(capture.ObserveSummary(s,[Score(1)],12500).Single().CanAuto(cfg) &&
+                capture.ObserveSummary(s,[Score(1)],12800).Count==0,"same match confirmed once after refocus");
+
+            var nextMatch = Mode(mode);
+            nextMatch.Observe(b,Panel(1),500);
+            nextMatch.Observe(b,Panel(1),800);
+            nextMatch.ObserveSummary(s,[Score(1)],1000);
+            nextMatch.ResetVotes(resumeCapture:true);
+            nextMatch.Context("menu",5000);
+            Check(nextMatch.Context("menu",5500).Single() is { Trusted:false, Provisional:true } &&
+                nextMatch.ObserveSummary(s,[Score(1)],6000).Count==0 && !nextMatch.InMatch,
+                "a return to the menu ends the old attempt");
+        }
+        foreach (var mode in new[] { "ladder","vs" })
         foreach (int count in new[] { 2,3,4 })
         foreach (int side in new[] { 1,2 })
         foreach (int gear in new[] { 1,2,3 })

@@ -56,10 +56,10 @@ internal sealed class Tracker
         p.Source == "live" && p.Trusted && p.Ended && !p.AwaitingReveal && !p.Reviewed &&
         p.Judge == "NM" && p.Jacket is { Agrees: true, Conflict: false } cover && cover.Title == p.Title &&
         p.Button.HasValue && p.Pattern != null && p.Raw is > 0 and <= 1000000 && p.Raw / 100 == p.Rate &&
-        (p.Breaks == 0 && p.Mc == true || p.Breaks > 0 && p.Mc == false && p.Rate < 10000);
+        p.Breaks >= 0 && p.Mc == (!p.Rewind && p.Breaks == 0) && (p.Mc == true || p.Rate < 10000);
     internal static bool VerifiedOpen(Play p) =>
-        p.OpenMatch && p.MatchMode != "team" && p.Round == null && p.OpenControls && p.OpenPower &&
-        p.IdentitySeen && !string.IsNullOrWhiteSpace(p.Player) && p.Side is 1 or 2 &&
+        p.OpenMatch && p.MatchMode != "team" && p.Round == null && p.OpenReady && (p.OpenPower || p.MainPanel && p.PositionVerified) &&
+        p.IdentitySeen && (p.PositionVerified || !string.IsNullOrWhiteSpace(p.Player)) && p.Side is 1 or 2 &&
         (p.Side == 1 ? p.Left : p.Right) is { } own && own.Button == p.Button && own.Pattern == p.Pattern &&
         own.Rate == p.Rate && own.Raw == p.Raw && own.Breaks == p.Breaks && own.Mc == p.Mc &&
         VerifiedResult(p);
@@ -74,11 +74,11 @@ internal sealed class Tracker
     public bool WantRow(int round) => rounds.Keys.Any(n => n < 0) || rounds.TryGetValue(round, out var r) && !r.Final;
     public bool NeedSummary => InMatch && rounds.Values.Any(r => !r.Final);
 
-    public void ResetVotes()
+    public void ResetVotes(bool resumeCapture = false)
     {
         votes = missing = hintVotes = 0;
         signature = ""; advance = null;
-        foreach (var state in rounds.Values) state.Interrupt();
+        foreach (var state in rounds.Values) state.Interrupt(resumeCapture);
     }
 
     public void ResetIdentity()
@@ -258,9 +258,8 @@ internal sealed class Tracker
         if (committed) return events;
         bool freestyle = layout.Kind == Screen.Freestyle && !manual;
         bool open = !manual && layout.Kind is Screen.OpenGroup or Screen.OpenDuel;
-        // An animation must never become a draft, consume a jacket retry, or
-        // provide a vote, even if the numbers are stable until the screen closes.
-        if (sample.AwaitingReveal || sample.OpenMatch && !sample.OpenControls)
+        // Without controls, only a cross-checked result can enter the voting path.
+        if (sample.AwaitingReveal || sample.OpenMatch && !sample.OpenReady)
         {
             votes = 0; signature = "";
             return events;
@@ -313,7 +312,7 @@ internal sealed class Tracker
         if (elapsed < 260) return false;
         if (kind is Screen.OpenGroup or Screen.OpenDuel)
         {
-            // Retry until departure unless the user has no nickname to match.
+            // Allow another clean name reading before sending a mismatch to review.
             if (!sample.Trusted && !string.IsNullOrWhiteSpace(sample.Player)) return false;
         }
         return sample.Trusted || kind != Screen.Freestyle && elapsed >= 1100;

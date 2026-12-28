@@ -110,7 +110,7 @@
         <Button DockPanel.Dock="Right" Name="Order" Click="SortHistory" Style="{StaticResource Quiet}" Content="최근 플레이  ↓"/>
         <Button DockPanel.Dock="Right" Name="LeaveMatch" Style="{StaticResource Quiet}" Content="경기 필터 해제  ×" Click="ClearMatch" Visibility="Collapsed"/>
         <TextBlock Name="ResultTip" Style="{StaticResource Hint}" Margin="24,4,10,0" TextWrapping="Wrap" LineHeight="20">
-         <Run Foreground="{DynamicResource Ink}" FontWeight="SemiBold">결과 화면에서 잠시 기다렸다가 Enter를 눌러 주세요.</Run> 바로 넘기면 기록이 누락될 수 있습니다.
+         <Run Foreground="{DynamicResource Ink}" FontWeight="SemiBold">결과 화면에서 잠시 기다렸다가 Enter를 눌러 주세요.</Run> ‘캡처 완료’가 뜨면 넘겨도 판독은 계속됩니다.
         </TextBlock>
        </DockPanel>
        <ui:FilterBar x:Name="PlayFilter" Grid.Row="1" Margin="0,0,0,15"/>
@@ -333,6 +333,8 @@
            <TextBlock FontWeight="SemiBold" Text="캡처 방식" VerticalAlignment="Center"/>
           </DockPanel>
           <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,14" TextWrapping="Wrap" Text="노란 테두리가 남으면 ‘게임 창 영역’을 선택하세요. 화면이 검게 나오면 ‘Windows 캡처’로 바꿔 주세요."/>
+          <DockPanel><CheckBox DockPanel.Dock="Right" Name="RewindSwitch" Style="{StaticResource Switch}" Checked="SettingsChanged" Unchecked="SettingsChanged" AutomationProperties.Name="리와인드 기록 저장"/><TextBlock FontWeight="SemiBold" Text="리와인드 기록 저장"/></DockPanel>
+          <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,14" TextWrapping="Wrap" Text="게임에 표시된 감점 후 점수와 정확도를 저장하고 일반 기록과 같은 조건으로 V-ARCHIVE에 전송합니다."/>
           <DockPanel><CheckBox DockPanel.Dock="Right" Name="OverlaySwitch" Style="{StaticResource Switch}" Checked="SettingsChanged" Unchecked="SettingsChanged" AutomationProperties.Name="게임 오버레이"/><TextBlock FontWeight="SemiBold" Text="게임 오버레이"/></DockPanel>
           <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,7" TextWrapping="Wrap" Text="로딩 중에는 선택한 곡을, 플레이 후에는 인식한 결과를 표시합니다."/>
           <DockPanel Margin="0,7,0,0">
@@ -353,7 +355,7 @@
              <StackPanel Margin="0,0,8,0"><TextBlock Text="기어 위치" Style="{StaticResource Hint}" Margin="0,0,0,6"/><ComboBox Name="Gear" SelectionChanged="SettingsChanged" AutomationProperties.Name="Gear"/></StackPanel>
              <StackPanel Margin="0,0,8,0"><TextBlock Text="본인 열 확인" Style="{StaticResource Hint}" Margin="0,0,0,6"/><ComboBox Name="Side" SelectionChanged="SettingsChanged" AutomationProperties.Name="Side"/></StackPanel>
             </UniformGrid>
-            <TextBlock Text="본인 열을 지정해도 게임 닉네임이 일치해야 합니다." Style="{StaticResource Hint}" Margin="0,7,0,10"/>
+            <TextBlock Text="래더·VS 매치는 본인 열과 닉네임을 함께 확인합니다." Style="{StaticResource Hint}" Margin="0,7,0,10"/>
             <DockPanel><TextBlock Text="배율" Width="70"/><TextBlock DockPanel.Dock="Right" Name="SizeLabel" Width="63" TextAlignment="Right"/><Slider Name="HudScale" Minimum="70" Maximum="180" TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="SliderChanged"/></DockPanel>
             <DockPanel Margin="0,9,0,0"><TextBlock Text="불투명도" Width="70"/><TextBlock DockPanel.Dock="Right" Name="AlphaLabel" Width="63" TextAlignment="Right"/><Slider Name="HudOpacity" Minimum="45" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="SliderChanged"/></DockPanel>
             <CheckBox Name="AvoidGear" Foreground="{DynamicResource Ink}" Content="기어와 겹치면 반대편에 표시" Margin="0,10,0,0" Checked="SettingsChanged" Unchecked="SettingsChanged"/>

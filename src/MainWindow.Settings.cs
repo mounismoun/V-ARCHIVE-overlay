@@ -36,6 +36,7 @@ public partial class MainWindow
         PinBox.Visibility = ShowWhen(!cfg.ReadProfile);
         PinInput.Text = cfg.ReadProfile ? cfg.FixedNick : cfg.GameNick;
         ShowName();
+        RewindSwitch.IsChecked = cfg.SaveRewind;
         OverlaySwitch.IsChecked = cfg.ShowOverlay;
         CaptureMethod.SelectedIndex = Enum.IsDefined(cfg.CaptureMode) ? (int)cfg.CaptureMode : 0;
         ShortcutButton.Content = ShortcutLabel(cfg);
@@ -210,6 +211,7 @@ public partial class MainWindow
         if (!ready || applying) return;
         Save(preferences with
         {
+            SaveRewind = RewindSwitch.IsChecked == true,
             ShowOverlay = OverlaySwitch.IsChecked == true, Gear = Gear.SelectedIndex,
             CaptureMode = (CaptureMode)CaptureMethod.SelectedIndex,
             Side = Side.SelectedIndex, AvoidGear = AvoidGear.IsChecked == true, Corner = Corner.SelectedIndex,

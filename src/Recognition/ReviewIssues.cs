@@ -15,7 +15,7 @@ internal static class ReviewIssues
             return $"{detail}\n{EnterTip}\n검토함에서 원본 재판독을 시도해 보세요.";
         }
         if (p.AwaitingReveal)
-            return "리절트 연출 완료를 확인하지 못했습니다. 아이템 창이 있으면 닫고 하단 조작 안내와 점수가 모두 나올 때까지 기다려 주세요.";
+            return "리절트 연출 완료를 확인하지 못했습니다. 아이템 창이 있으면 닫고 곡명과 성적이 모두 나올 때까지 기다려 주세요.";
         if (p.Conflict) return $"{p.SongCheck}\n곡 이동이 끝난 뒤 확인하거나 설정에서 곡 DB·재킷을 갱신해 주세요.";
         if (p.Round != null && p.Reason == RoundState.ComboIssue && p.Breaks == 0 && p.Mc == null)
             return "BREAK 0은 확인했지만 본인 기어의 콤보 종료 연출을 확인하지 못했습니다. 검토함에서 원본 재판독을 시도해 주세요.";
@@ -54,7 +54,7 @@ internal static class ReviewIssues
     {
         if (p.Conflict) return $"곡명과 재킷이 일치하지 않습니다.\n{p.SongCheck}";
         if (p.OpenMatch && p.StableReadings < Required && string.IsNullOrWhiteSpace(reason))
-            return $"오픈 매치 결과를 {p.StableReadings}/{Required}회 확인했습니다. 하단 확인 버튼이 보일 때까지 기다려 주세요.";
+            return $"오픈 매치 결과를 {p.StableReadings}/{Required}회 확인했습니다. 화면이 안정될 때까지 기다려 주세요.";
         if (p.Battle && p.ChartDetail != null && reason.Contains(RoundState.ChartIssue))
             return reason + "\n" + p.ChartDetail;
         if (p.Battle || p.Source != "live") return reason;

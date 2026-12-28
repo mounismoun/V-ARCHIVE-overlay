@@ -4,25 +4,27 @@ namespace VTrack.Recognition;
 
 // A shortcut request is never persisted as a play, even when it refers to an automatic result.
 internal sealed record SelectionScore(int Profile, Song Song, int Button, string Pattern, int Rate, int Raw, bool Mc,
-    string? ResultId = null, bool Automatic = false)
+    string? ResultId = null, bool Automatic = false, bool Rewind = false)
 {
     public static SelectionScore FromResult(Play p, Preferences cfg, Catalog db)
     {
-        if (p.AwaitingReveal || p.OpenMatch && !p.OpenControls)
-            throw new InvalidDataException("결과 화면 하단의 키 안내가 모두 보인 뒤 다시 눌러 주세요.");
+        if (p.Rewind && !cfg.SaveRewind)
+            throw new InvalidDataException("설정에서 리와인드 기록 저장을 켜 주세요.");
+        if (p.AwaitingReveal || p.OpenMatch && !p.OpenReady)
+            throw new InvalidDataException("결과 화면에서 점수와 판정이 모두 보인 뒤 다시 눌러 주세요.");
         if (p.Round != null || p.Battle && !p.OpenMatch || p.Judge != "NM")
             throw new InvalidDataException("프리스타일, 일반 오픈 매치, 팀 매치 결과에서만 전송할 수 있습니다.");
         if (p.MatchMode == "team" && !p.IdentitySeen)
             throw new InvalidDataException("팀 매치의 YOU 행과 게임 닉네임이 일치하는지 확인해 주세요. 설정에서 닉네임을 고정할 수 있습니다.");
-        if (p.OpenMatch && (!p.IdentitySeen || p.Side is not (1 or 2) || cfg.GameNick.Length == 0))
+        if (p.OpenMatch && (!p.IdentitySeen || p.Side is not (1 or 2) || !p.PositionVerified && cfg.GameNick.Length == 0))
             throw new InvalidDataException("오픈 매치에서 본인 기록을 구분하지 못했습니다. 게임 닉네임과 DJ POWER 표시가 같은 칸에 있는지 확인하고 설정에서 닉네임을 고정해 주세요.");
         if (!p.Complete(db) || !p.CanAuto(cfg) || p.Raw == null || p.Raw / 100 != p.Rate ||
-            p.Breaks == null || p.Mc != (p.Breaks == 0))
+            p.Breaks == null || p.Mc != (!p.Rewind && p.Breaks == 0))
             throw new InvalidDataException(ReviewIssues.Explain(p));
-        return new(cfg.Profile,db.Get(p.Title)!,p.Button!.Value,p.Pattern!,p.Rate!.Value,p.Raw.Value,p.Mc!.Value);
+        return new(cfg.Profile,db.Get(p.Title)!,p.Button!.Value,p.Pattern!,p.Rate!.Value,p.Raw.Value,p.Mc!.Value, Rewind:p.Rewind);
     }
 
-    public string Detail => $"{Song.Name}  ·  {Button}B {Pattern}  ·  {Format.Rate(Rate)}  {(Rate == 10000 ? "PERFECT PLAY" : Mc ? "MAX COMBO" : "CLEAR")}";
+    public string Detail => $"{Song.Name}  ·  {Button}B {Pattern}  ·  {Format.Rate(Rate)}  {(Rate == 10000 ? "PERFECT PLAY" : Rewind ? "리와인드" : Mc ? "MAX COMBO" : "CLEAR")}";
 }
 
 internal sealed partial class Analyzer
