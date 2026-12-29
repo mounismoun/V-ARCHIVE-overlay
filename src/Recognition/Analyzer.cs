@@ -149,13 +149,14 @@ internal sealed partial class Analyzer : IDisposable
                     song = song with { Certain = true };
             }
             var (button, buttonOk) = Button(keys);
-            var (pattern, patternOk) = Pattern(patternBox);
-            using var stars = Field("LEVEL", 1083, 111, 540, 32);
-            var level = CountStars(stars);
-            if (pattern == null && level > 0 && song.Song?.Patterns.GetValueOrDefault($"{button}B") is { } charts)
+            var (pattern, patternOk) = Pattern(patternBox, out bool conflict);
+            if (!patternOk && !conflict && buttonOk && song.Song != null)
             {
-                var possible = charts.Where(item => item.Value.Level == level).ToArray();
-                if (possible.Length == 1) pattern = possible[0].Key;
+                using var stars = Field("LEVEL", 1083, 111, 540, 32);
+                var candidate = UniquePattern(song.Song, button, CountStars(stars));
+                // Stars can corroborate a weak label or suggest a review choice, never decide alone.
+                patternOk = pattern != null && pattern == candidate;
+                pattern ??= candidate;
             }
             var acc = Rate(rateBox);
             var raw = RawScore(rawBox, acc.Value);
@@ -182,9 +183,7 @@ internal sealed partial class Analyzer : IDisposable
             if (song.Song == null || !song.Certain) reasons.Add(song.Issue ?? "곡명");
             if (!buttonOk) reasons.Add("버튼");
             if (!patternOk) reasons.Add("난이도");
-            var chart = song.Song?.ChartAt(button, pattern);
-            if (chart == null) reasons.Add("채보");
-            else if (level != chart.Level) reasons.Add("레벨");
+            if (song.Song?.ChartAt(button, pattern) == null) reasons.Add("채보");
             if (acc.Value == null || !acc.Certain || raw == null || raw.Value / 100 != acc.Value) reasons.Add("정확도·원점수");
             if (mc == null || !badgeOk || breaks == null) reasons.Add(ReviewIssues.Combo(breaks, acc.Value));
             bool verified = reasons.Count == 0 && song.Jacket?.Agrees == true && raw > 0;
@@ -342,8 +341,11 @@ internal sealed partial class Analyzer : IDisposable
         return (n ?? k, n != null && n == k && Math.Max(a.Confidence, b.Confidence) > .85);
     }
 
-    (string? Value, bool Certain) Pattern(Mat img)
+    (string? Value, bool Certain) Pattern(Mat img) => Pattern(img, out _);
+
+    (string? Value, bool Certain) Pattern(Mat img, out bool conflict)
     {
+        conflict = false;
         static string? Parse(string s) => Catalog.Key(s) switch
         {
             "NORMAL" or "NM" => "NM",
@@ -371,7 +373,9 @@ internal sealed partial class Analyzer : IDisposable
         using var text = new Mat(saturation, new Rect(x, y, img.Width - 2 * x, img.Height - 2 * y));
         var c = En.Read(text);
         var third = Parse(c.Text);
-        return (p ?? q ?? third ?? (isPink ? "SC" : null), third != null && (p == third || q == third) && (p == null || q == null || p == q));
+        var label = p ?? q ?? third;
+        conflict = (q != null && q != label) || (third != null && third != label);
+        return (label ?? (isPink ? "SC" : null), !conflict && third != null && (p == third || q == third));
     }
 
     internal static int? ParseRate(string text)
@@ -437,6 +441,19 @@ internal sealed partial class Analyzer : IDisposable
         using var binary = new Mat(mask, new Rect(x, 0, img.Width - x, img.Height));
         return Number(binary, maxDigits);
     }
+    internal static string? UniquePattern(Song song, int? button, int level)
+    {
+        if (level <= 0 || song.Patterns.GetValueOrDefault($"{button}B") is not { } charts) return null;
+        string? match = null;
+        foreach (var (pattern, chart) in charts)
+        {
+            if (chart.Level != level) continue;
+            if (match != null) return null;
+            match = pattern;
+        }
+        return match;
+    }
+
     static int CountStars(Mat line)
     {
         using var hsv = new Mat(); Cv2.CvtColor(line, hsv, ColorConversionCodes.BGR2HSV);

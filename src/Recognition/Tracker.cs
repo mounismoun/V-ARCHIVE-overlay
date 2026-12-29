@@ -49,7 +49,7 @@ internal sealed class Tracker
         draft = read with { Source = "shortcut" };
         return score with { ResultId = read.Id };
     }
-    // Trusted includes independent title OCR, chart level, button and difficulty checks.
+    // Trusted includes independent title OCR, chart existence, button and difficulty checks.
     internal static bool VerifiedFrame(Play p) =>
         !p.Battle && VerifiedResult(p);
     static bool VerifiedResult(Play p) =>

@@ -285,7 +285,7 @@ internal static partial class Program
         Check(overlay.Scores.Visibility == Visibility.Collapsed && overlay.Song.Text == loading.Name, "loading overlay has no scores");
         foreach (bool checking in new[]{false,true})
         {
-            var progress = new ResultProgress(7,Recognition.Screen.Freestyle,100,checking);
+            var progress = new ResultProgress(7,new ResultView(Recognition.Screen.Freestyle),100,checking);
             overlay.PopulateMessage(progress.Title,progress.Body);
             overlay.Height = overlay.Card.Height;
             Render((FrameworkElement)overlay.Content,folder,checking ? "checking" : "reading");

@@ -201,6 +201,8 @@ internal static class PlaybackProbe
                     else await Task.Delay(165);
                     source.Source = menu;
                     await Wait(()=>selected>=2);
+                    if (exitOnReading && reading.Task.Result.Visible(pref.Profile,Environment.TickCount64))
+                        throw new Exception("result progress survived menu transition");
                     if (saves != 1 || store.Recent(0,false).Count != 1) throw new Exception("missed or duplicate result");
                     int expected = !clientMode && OperatingSystem.IsWindowsVersionAtLeast(10,0,20348) ? 1 : 0;
                     if (consentRequests != expected) throw new Exception("unexpected number of permission requests");

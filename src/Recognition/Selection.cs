@@ -63,13 +63,22 @@ internal sealed partial class Analyzer
             using var hsv = end.CvtColor(ColorConversionCodes.BGR2HSV);
             return Cv2.Mean(hsv).Val2 > 128;
         }
-        var tabs = Enumerable.Range(0,4).Where(i => Filled(134+i*160) && Filled(264+i*160)).ToArray();
-        if (tabs.Length != 1) throw new InvalidDataException("활성 난이도 탭을 구분하지 못했습니다. 난이도 변경 연출이 끝난 뒤 다시 눌러 주세요.");
-        var pattern = Format.Patterns[tabs[0]];
-        using var stars = Crop(136,704,487,35);
-        var level = CountStars(stars);
-        if (song.ChartAt(button, pattern)?.Level != level)
-            throw new InvalidDataException($"{song.Name} {button}B {pattern}의 레벨과 화면의 별 {level}개가 일치하지 않습니다. 곡 DB를 갱신하거나 다시 시도해 주세요.");
+        var tabs = Format.Patterns.Select((pattern,i) =>
+            (Pattern:pattern, Left:Filled(134+i*160), Right:Filled(264+i*160))).ToArray();
+        var active = tabs.Where(t => t.Left && t.Right).ToArray();
+        string pattern;
+        if (active.Length == 1) pattern = active[0].Pattern;
+        else
+        {
+            var partial = tabs.Where(t => t.Left || t.Right).ToArray();
+            const string unclear = "활성 난이도 탭을 구분하지 못했습니다. 난이도 변경 연출이 끝난 뒤 다시 눌러 주세요.";
+            if (partial.Length != 1) throw new InvalidDataException(unclear);
+            pattern = partial[0].Pattern;
+            using var stars = Crop(136,704,487,35);
+            if (UniquePattern(song, button, CountStars(stars)) != pattern) throw new InvalidDataException(unclear);
+        }
+        if (song.ChartAt(button, pattern) == null)
+            throw new InvalidDataException($"{song.Name} {button}B {pattern} 채보를 찾지 못했습니다. 곡 DB를 갱신한 뒤 다시 시도해 주세요.");
 
         using var scoreBox = Crop(231,745,164,31);
         using var rateBox = Crop(231,777,155,31);

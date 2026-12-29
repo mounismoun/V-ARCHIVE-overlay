@@ -9,6 +9,7 @@ internal sealed class ResultStability : IDisposable
     long at;
     int? seat;
     bool controls;
+    public bool HasControls => patches != null && controls;
     Mat? candidate;
     List<Patch>? patches;
     readonly record struct Patch(byte[] Pixels,int Width,double Sharpness);

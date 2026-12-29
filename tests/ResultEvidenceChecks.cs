@@ -7,6 +7,62 @@ namespace VTrack.Tests;
 
 internal static partial class Program
 {
+    static int ChartEvidenceChecks(Analyzer analyzer, Catalog catalog, string[] args)
+    {
+        var cache = new JacketCache(args[1]);
+        var db = new Catalog(catalog.Songs,cache);
+        cache.Load(db,null,null,default).GetAwaiter().GetResult();
+        var cfg = new Preferences { UserNo=7 };
+        using var frame = Cv2.ImRead(args[2]);
+        var scan = analyzer.Read(frame,db,cfg);
+        var p = scan.Result ?? throw new Exception("Missing freestyle result");
+        Check(p is { Title:864, Button:4, Pattern:"SC", Raw:999626, Rate:9996, Breaks:0, Mc:true } &&
+            Tracker.VerifiedFrame(p) && scan.Regions.All(r=>r.Name!="LEVEL"),"Sync-Holic SC with extra star");
+        var folder = Scratch();
+        try
+        {
+            using var store = new Store(folder);
+            store.Settings = cfg;
+            var old = p with { Trusted=false, ValuesVerified=false, StableReadings=2, Reason="레벨 확인 필요",
+                Picture=new(File.ReadAllBytes(args[2]),p.At,"result") };
+            Check(store.Save(old,db,true,false)!=null && store.Attach(old)==null,"save original for retry");
+            var saved = Recheck.Apply(store,db,cfg,store.Get(old.Id)!.Play,analyzer,true,default);
+            Check(saved?.Status==States.Pending && saved.Play.CanAuto(cfg) && saved.Play.Raw==p.Raw,"retry to local queue");
+        }
+        finally { Clean(folder); }
+        Console.WriteLine($"PASS {p.Name} {p.Button}B {p.Pattern} {p.Raw} retry");
+        var stars = scan.Layout.Field(1083,111,540,32);
+        Cv2.Rectangle(frame,stars,Scalar.Black,-1);
+        Check(analyzer.Read(frame,db,cfg).Result is { Pattern:"SC", Trusted:true },"clear SC without stars");
+        // Keep the colored border, mask just the SC text.
+        Cv2.Rectangle(frame,scan.Layout.Field(945,114,121,25),Scalar.Black,-1);
+        Check(analyzer.Read(frame,db,cfg).Result is { Trusted:false },"color alone cannot confirm SC");
+        Cv2.Rectangle(frame,new Rect(stars.X,stars.Y,stars.Width*8/15,stars.Height),new Scalar(150,0,180),-1);
+        Check(analyzer.Read(frame,db,cfg).Result is { Pattern:"SC", Trusted:true },"weak SC with unique level");
+        Cv2.Rectangle(frame,scan.Layout.Field(940,109,131,35),Scalar.Black,-1);
+        Cv2.Rectangle(frame,scan.Layout.Field(941,110,129,33),Scalar.White,3);
+        Check(analyzer.Read(frame,db,cfg).Result is { Trusted:false },"stars alone cannot confirm SC");
+        var duplicate = new Song(1,"","","",new() { ["4B"]=new() { ["HD"]=new(8,null), ["MX"]=new(8,null) } });
+        Check(Analyzer.UniquePattern(duplicate,4,8)==null,"duplicate level");
+        using var selection = Cv2.ImRead(args[3]);
+        var layout = LayoutFinder.Find(selection);
+        SelectionScore Read() => analyzer.ReadSelection(selection,layout,db,cfg.Profile);
+        var baseline = Read();
+        Console.WriteLine($"Selection {baseline.Detail} {baseline.Raw}");
+        using var original = selection.Clone();
+        var left = layout.Field(134+Array.IndexOf(Format.Patterns,baseline.Pattern)*160,655,10,27,true);
+        Cv2.Rectangle(selection,left,Scalar.Black,-1);
+        Check(Read()==baseline,"partial tab with unique level");
+        var strip = layout.Field(136,704,487,35,true);
+        Cv2.Rectangle(selection,strip,Scalar.Black,-1);
+        Throws<InvalidDataException>(()=>Read());
+        original.CopyTo(selection);
+        Cv2.Rectangle(selection,strip,Scalar.Black,-1);
+        Check(Read()==baseline,"clear tab without stars");
+        Console.WriteLine("PASS chart evidence");
+        return 0;
+    }
+
     static int ResultEvidenceChecks(string[] args)
     {
         Check(args.Length==8,"cache, nickname and five result images required");

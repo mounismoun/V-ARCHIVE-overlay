@@ -141,6 +141,7 @@ public partial class MainWindow
             return;
         }
         if (pref.ShowOverlay && !editAccount && feed is { Progress: { } reading, Width: > 0 } &&
+            feed.Layout.IsResult && feed.Layout.Kind == reading.View.Kind && !feed.Suspended && !feed.Settled &&
             reading.Visible(pref.Profile,now) && feed.Hwnd != 0 && Desktop.GetForegroundWindow() == feed.Hwnd)
         {
             string key = reading.Checking ? "checking" : "reading";

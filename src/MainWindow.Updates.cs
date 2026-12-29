@@ -58,6 +58,10 @@ public partial class MainWindow
         }
     }
 
+    internal const string Changes0417 = """
+        • 선곡과 플레이 중에 ‘판독 중’ 안내가 잘못 표시되는 문제를 수정했습니다.
+        • 프리스타일과 선곡 화면에서 난이도가 불확실할 때만 별 개수를 참고합니다.
+        """;
     internal const string Changes0416 = """
         • 결과 화면을 캡처하면 오버레이에 판독 상태와 Enter 안내가 표시됩니다.
         • 곡과 성적이 확인되면 하단 키 안내가 뜨기 전에도 기록합니다.
@@ -102,6 +106,7 @@ public partial class MainWindow
         catch (Exception) { /* Notes are optional and must never block the update. */ }
         if (closing || request != notesRequest) return;
         NotesBody.Text = !string.IsNullOrWhiteSpace(notes) ? notes :
+            version == "0.4.17" ? Changes0417 :
             version == "0.4.16" ? Changes0416 :
             version == "0.4.15" ? Changes0415 : "변경 사항을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
     }

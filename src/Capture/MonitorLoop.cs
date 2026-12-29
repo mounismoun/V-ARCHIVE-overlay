@@ -6,14 +6,31 @@ using Tracker = VTrack.Recognition.Tracker;
 
 namespace VTrack.Capture;
 
-// Sent by the consumer only once it owns the frame and is about to run OCR.
-// A preview in the bounded capture queue can still be dropped or replaced.
-internal sealed record ResultProgress(int Profile, Screen Kind, long Started, bool Checking)
+// The capture thread can leave a result while an older frame is queued or being
+// read. Revoke only the HUD, never the frame or the work needed to save it.
+internal sealed class ResultView(Screen kind)
+{
+    public Screen Kind { get; } = kind;
+    volatile bool active = true;
+    public bool Active => active;
+    public void End() => active = false;
+
+    public static ResultView? Observe(ResultView? current, Screen screen, bool hasControls)
+    {
+        bool eligible = screen == Screen.MatchResult || Layout.SingleResult(screen) && hasControls;
+        if (eligible && current is { Active:true } && current.Kind == screen) return current;
+        current?.End();
+        return eligible ? new ResultView(screen) : null;
+    }
+}
+
+internal sealed record ResultProgress(int Profile, ResultView View, long Started, bool Checking)
 {
     public string Title => Checking ? "결과 판독 중" : "캡처 완료 · 판독 중";
     public string Body => Checking ? "기록을 대조하고 있습니다. 잠시 기다려 주세요." :
         "지금 Enter를 눌러도 판독은 계속됩니다.";
-    public bool Visible(int profile, long now) => profile == Profile && now - Started is >= 0 and < 5000;
+    public bool Visible(int profile, long now) => profile == Profile && now - Started is >= 0 and < 5000 &&
+        View.Active;
 }
 
 internal sealed record Feed(IntPtr Hwnd, string Message, int Width = 0, int Height = 0, Layout Layout = default,
@@ -51,7 +68,7 @@ internal sealed class MonitorLoop : IDisposable
         return image;
     }
     sealed record Frame(IntPtr Game, Preferences Config, Mat Image, Layout Layout, long Ms, int Generation, long CapturedAt,
-        bool Waiting = false, long Detected = 0, long Stable = 0, long Queued = 0) : IDisposable
+        bool Waiting = false, long Detected = 0, long Stable = 0, long Queued = 0, ResultView? View = null) : IDisposable
     {
         public void Dispose() => Image.Dispose();
     }
@@ -192,6 +209,13 @@ internal sealed class MonitorLoop : IDisposable
         int generation = 0, revision = -1;
         long lastFrame = 0;
         using var stability = new ResultStability();
+        ResultView? view = null;
+        void ResetScreen()
+        {
+            view?.End();
+            view = null;
+            stability.Reset();
+        }
         (int Generation,int Profile,string Nick,int Side,long? Request)? stream = null;
         long previewAt = -1, nextPreview = 0;
         Screen timedScreen = Screen.Other;
@@ -201,7 +225,7 @@ internal sealed class MonitorLoop : IDisposable
         int delay = 1;
         void Pause(string label, bool suspended = false)
         {
-            stability.Reset();
+            ResetScreen();
             timedScreen = Screen.Other;
             previewAt = -1; nextPreview = 0;
             if (state == label) return;
@@ -277,7 +301,7 @@ internal sealed class MonitorLoop : IDisposable
                         delay = 95;
                         if (foreground() != game || Math.Abs(image.Width-size.Width)>2 || Math.Abs(image.Height-size.Height)>2)
                         {
-                            stability.Reset();
+                            ResetScreen();
                             continue;
                         }
                         if (revision != capture.Revision) { generation++; revision = capture.Revision; }
@@ -285,7 +309,7 @@ internal sealed class MonitorLoop : IDisposable
                         var layout = LayoutFinder.Find(image,cfg.Gear);
                         bool requested = active != null;
                         var source = (generation,cfg.Profile,cfg.GameNick,cfg.Side,active?.Start);
-                        if (stream != source) stability.Reset();
+                        if (stream != source) ResetScreen();
                         if (stream != source || timedScreen != layout.Kind)
                         {
                             timedScreen = layout.Kind;
@@ -301,6 +325,9 @@ internal sealed class MonitorLoop : IDisposable
                         // Check for the first skippable frame frequently without flooding
                         // the OCR queue with animation frames or persisting partial results.
                         bool waiting = stability.Waiting(image,layout,now,out var sharper);
+                        // Reuse the key templates already checked for stability. No footer
+                        // is required for recognition, only for pre-OCR progress.
+                        view = ResultView.Observe(view,layout.Kind,stability.HasControls);
                         if (sharper != null)
                         {
                             image.Dispose();
@@ -317,7 +344,7 @@ internal sealed class MonitorLoop : IDisposable
                         else { previewAt = -1; nextPreview = 0; }
                         if (!waiting && stable == 0) stable = capturedAt;
                         writer.TryWrite(new(game,cfg,image,layout,now,generation,capturedAt,waiting,
-                            detected,stable,Environment.TickCount64));
+                            detected,stable,Environment.TickCount64,view));
                         image = null; // ownership passed to the bounded queue
                     }
                     finally { image?.Dispose(); }
@@ -331,7 +358,7 @@ internal sealed class MonitorLoop : IDisposable
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        finally { capture?.Dispose(); writer.TryComplete(); }
+        finally { view?.End(); capture?.Dispose(); writer.TryComplete(); }
     }
 
     Tracker tracker = new();
@@ -388,7 +415,7 @@ internal sealed class MonitorLoop : IDisposable
         }
         previous = cfg; lastGame = f.Game; revision = f.Generation;
         var layout = f.Layout;
-        if (progress?.Kind != layout.Kind || !cfg.ShowOverlay) progress = null;
+        if (progress?.View != f.View || f.View is not { Active:true } || !cfg.ShowOverlay) progress = null;
         bool resultFrame = Layout.SingleResult(layout.Kind);
         analyzer.SetLiveCache(resultFrame || layout.Kind == Screen.Round && !tracker.Spectator,resultFrame);
         if (layout.Kind is Screen.Other or Screen.Round)
@@ -427,10 +454,9 @@ internal sealed class MonitorLoop : IDisposable
             layout.Kind == Screen.MatchResult && tracker.NeedSummary ||
             !f.Waiting && Layout.SingleResult(layout.Kind) && (!tracker.Settled || layout.Kind != tracker.LastScreen))
         {
-            if (layout.IsResult && cfg.ShowOverlay && progress == null && foreground() == f.Game)
+            if (resultFrame && f.View is { Active:true } && cfg.ShowOverlay && progress == null && foreground() == f.Game)
             {
-                progress = new(cfg.Profile,layout.Kind,Environment.TickCount64,
-                    layout.Kind is Screen.Team or Screen.MatchResult);
+                progress = new(cfg.Profile,f.View,Environment.TickCount64,layout.Kind == Screen.Team);
                 update(new Feed(f.Game,layout.Label,game.Width,game.Height,layout,Progress:progress));
             }
             scan = analyzer.Read(game,songs(),cfg,layout,tracker.VerifiedLane,tracker.WantRow);
@@ -442,6 +468,11 @@ internal sealed class MonitorLoop : IDisposable
             var rows = scan?.Rounds ?? [];
             if (rows.Count > 0)
             {
+                // A red bar by itself is not a match result. Wait for a requested
+                // round with a chart and both final scores before displaying progress.
+                if (progress == null && cfg.ShowOverlay && f.View is { Active:true } && foreground() == f.Game &&
+                    rows.Any(r => r is { ChartSeen:true, Ended:true, Conflict:false, Left.Raw:not null, Right.Raw:not null }))
+                    progress = new(cfg.Profile,f.View,Environment.TickCount64,true);
                 var screen = Encode(game,"summary");
                 rows = rows.Select(r => r with { Summary = screen }).ToArray();
             }
@@ -513,7 +544,7 @@ internal sealed class MonitorLoop : IDisposable
         {
             unreadSince = -1; warned = false;
         }
-        if (tracker.Settled || failure != null || actions.Count > 0) progress = null;
+        if (tracker.Settled || failure != null || actions.Count > 0 || f.View is not { Active:true }) progress = null;
         else if (progress is { Checking:false }) progress = progress with { Checking=true };
         if (foreground() != f.Game) return;
         update(new Feed(f.Game,layout.Label,game.Width,game.Height,layout,

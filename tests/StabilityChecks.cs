@@ -17,7 +17,21 @@ internal static partial class Program
         var db = Catalog.Load();
         live.SetLiveCache(true,result:true);
         Screen[] kinds = [Screen.Freestyle,Screen.OpenDuel,Screen.OpenGroup,Screen.Team,Screen.OpenGroup];
-        Check(args.Length==6,"expected freestyle, duel, group, team and early group");
+        Check(args.Length>=6,"expected freestyle, duel, group, team and early group");
+        foreach (var file in args.Skip(6))
+        {
+            using var source = Cv2.ImRead(file);
+            using var gate = new ResultStability();
+            foreach (int height in new[] {1440,1080,720,540})
+            {
+                using var image = source.Resize(new Size(height*16/9,height),0,0,InterpolationFlags.Area);
+                var layout = LayoutFinder.Find(image);
+                gate.Waiting(image,layout,0,out _);
+                gate.Waiting(image,layout,40,out _);
+                Check(Capture.ResultView.Observe(null,layout.Kind,gate.HasControls)==null,
+                    $"no progress outside results {layout.Kind} {height}");
+            }
+        }
         for (int index=0;index<kinds.Length;index++)
         {
             using var original = Cv2.ImRead(args[index+1]);
@@ -40,9 +54,11 @@ internal static partial class Program
                 if (index==4)
                 {
                     Check(!ResultFooter.Match(image,layout) && !gate.Waiting(image,layout,40,out _),"stable without controls "+id);
+                    Check(Capture.ResultView.Observe(null,layout.Kind,gate.HasControls)==null,"read silently before controls "+id);
                     continue;
                 }
                 Check(!gate.Waiting(image,layout,40,out var same) && same==null,"stable "+id);
+                Check(Capture.ResultView.Observe(null,layout.Kind,gate.HasControls) is { Active:true },"progress on confirmed result "+id);
                 Check(gate.Waiting(image,layout,600,out _),"stale "+id);
                 gate.Reset();
                 Check(gate.Waiting(image,layout,640,out _),"resume "+id);

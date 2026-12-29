@@ -41,6 +41,14 @@ internal static partial class Program
                 new Rect(102,38,72,90),new Rect(124,314,110,37),new Rect(1045,907,60,40),new Rect(938,108,60,38)})
                 Cv2.Rectangle(bga,box,Scalar.All(240),-1);
             Check(LayoutFinder.Find(bga).Kind != Screen.Freestyle,"bright BGA without BREAK is not a result");
+            // A red effect plus bright regions fools the coarse layout search even
+            // on two identical frames. It must not enable the pre-OCR message.
+            Cv2.Rectangle(bga,new Rect(1460,239,30,30),Scalar.Red,-1);
+            var falseResult = LayoutFinder.Find(bga);
+            using var gate = new ResultStability();
+            Check(falseResult.Kind==Screen.Freestyle && gate.Waiting(bga,falseResult,0,out _) &&
+                !gate.Waiting(bga,falseResult,40,out _),"reproduce a stable false result");
+            Check(ResultView.Observe(null,falseResult.Kind,gate.HasControls)==null,"no progress for a BGA lookalike");
         }
         blank.Observe(result, new Play { Judge = "NM" }, 0);
         blank.Observe(other, null, 300);
@@ -88,11 +96,22 @@ internal static partial class Program
             first ??= pos;
             Check(pos == first && pos.X == 16, "fixed overlay corner");
         }
-        var progress = new ResultProgress(7,Screen.OpenGroup,150,false);
+        var progress = new ResultProgress(7,new ResultView(Screen.OpenGroup),150,false);
         Check(progress.Visible(7,150) && !progress.Visible(9,160) && !progress.Visible(7,5150),
             "reading progress belongs to one profile and expires");
         Check(progress.Body.Contains("Enter") && !(progress with { Checking=true }).Body.Contains("Enter"),
             "no early exit advice while comparing additional frames");
+        foreach (var kind in new[] { Screen.Select, Screen.Other, Screen.Round, Screen.Loading })
+        {
+            var view = ResultView.Observe(null,Screen.OpenGroup,true)!;
+            var live = progress with { View=view };
+            Check(view!=null && ResultView.Observe(view,Screen.OpenGroup,true)==view && live.Visible(7,151),
+                "keep the same visible result while reading");
+            Check(ResultView.Observe(view,kind,true)==null && !live.Visible(7,152) &&
+                !(live with { Checking=true }).Visible(7,152),"screen exit hides queued and current HUD");
+            Check(ResultView.Observe(null,Screen.OpenGroup,true)!=view && !live.Visible(7,153),
+                "same mode cannot revive old progress");
+        }
         var hud = new ResultStatus();
         var queued = new LedgerRow(sample,States.Pending,"");
         hud.Saved(queued, 50);
