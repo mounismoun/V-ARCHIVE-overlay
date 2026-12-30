@@ -264,6 +264,74 @@ internal static partial class Program
         finally { Clean(folder); }
     }
 
+    static int ClippedRoundChecks(Analyzer engine, Catalog db, string[] args)
+    {
+        var cache = new JacketCache(args[1]);
+        var catalog = new Catalog(db.Songs,cache);
+        cache.Load(catalog,null,null,default).GetAwaiter().GetResult();
+        var cfg = new Preferences { UserNo=7, GameNick=args[2], Gear=2 };
+        var panelBytes = File.ReadAllBytes(args[3]);
+        var rowBytes = File.ReadAllBytes(args[4]);
+        using var panel = Cv2.ImDecode(panelBytes,ImreadModes.Color);
+        using var table = Cv2.ImDecode(rowBytes,ImreadModes.Color);
+        Check(engine.Read(panel,db,cfg).Result?.ChartSeen==false,"prefix cannot identify a chart without artwork");
+        var folder = Scratch();
+        try
+        {
+            using var store = new Store(folder);
+            store.Settings = cfg;
+            foreach (int h in new[]{1440,1080,720})
+            {
+                var size = new Size(h*16/9,h);
+                using var frame = panel.Resize(size,0,0,InterpolationFlags.Area);
+                using var final = table.Resize(size,0,0,InterpolationFlags.Area);
+                var sample = engine.Read(frame,catalog,cfg).Result!;
+                var row = engine.Read(final,catalog,cfg,wanted:n=>n==3).Rounds!.Single();
+                Check(sample is { ChartSeen:true, ClippedRoundTitle:true, Title:426, Trusted:false } &&
+                    row is { ExactResultTitle:true, Title:426, ChartSeen:true },$"prefix and full title {h}");
+                RoundState Observe(string mode, Play p)
+                {
+                    var state = new RoundState("test",1,mode);
+                    for (int i=0; i<4; i++) state.Observe(p,1000+i*260);
+                    return state;
+                }
+                Play Pair(string mode, Play result)
+                {
+                    var state = Observe(mode,sample);
+                    Check(state.Pair(result,2000,false)==null,"require repeated summary");
+                    return state.Pair(result,2300,false)!;
+                }
+                foreach (var mode in new[]{"ladder","vs"})
+                {
+                    var p = Pair(mode,row);
+                    Check(p is { Round:3, Button:4, Pattern:"SC", Judge:"HD", Rate:9811, Raw:981131,
+                        Breaks:0, Mc:true } && p.CanAuto(cfg),$"{mode} {h}p {p.Reason}");
+                    Check(!Pair(mode,row with { ExactResultTitle=false }).Trusted &&
+                        !Pair(mode,row with { Title=657 }).Trusted &&
+                        !Pair(mode,row with { Pattern="MX" }).Trusted &&
+                        !Pair(mode,row with { Left=row.Left! with { Raw=981132 } }).Trusted,
+                        "require full title, same song, pattern and scores");
+                    if (h!=1440 || mode!="ladder") continue;
+                    var tied = sample with { Lead=0, Leader=0, Right=sample.Right! with { Rate=sample.Left!.Rate } };
+                    Check(Observe(mode,tied).Tie() is { Trusted:false },"no prefix-only rematch");
+                    var old = p with { Trusted=false, ChartSeen=false, Reason=RoundState.ChartIssue,
+                        Jacket=p.Jacket! with { Agrees=false },
+                        Picture=new(panelBytes,p.At,"panel"), Summary=new(rowBytes,p.At+1000,"summary") };
+                    Check(store.Save(old,catalog,true,false)?.Status==States.Review && store.Attach(old)==null,"seed clipped review");
+                    Check(Recheck.RetryChart(old with { Summary=null },catalog,cfg,engine).Trusted==false,
+                        "cannot retry without summary");
+                    var saved = Recheck.Apply(store,catalog,cfg,store.Get(old.Id)!.Play,engine,true,default);
+                    Check(saved?.Status==States.Pending && saved.Play.CanAuto(cfg) && saved.Play.Raw==981131 &&
+                        saved.Play.Jacket?.Agrees==true,
+                        "clipped title retry");
+                }
+                Console.WriteLine($"PASS {h}p ladder and VS {row.Name}");
+            }
+        }
+        finally { Clean(folder); }
+        return 0;
+    }
+
     static int LadderOriginals(Analyzer engine, Catalog db, string[] args)
     {
         var cache = new JacketCache(args[1]);

@@ -48,6 +48,28 @@ internal static partial class Program
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Format.Encode(new Response(true, !NoUpdate))) };
         }
     }
+    static void TitleAliasChecks(Catalog db)
+    {
+        const string game = "Cata (feat. 앤씨아)";
+        var song = db.Get(657)!;
+        Check(db.Resolve("Cata (feat. NC.A)") == (song,true) &&
+            db.Resolve("CATA (feat.앤씨아)") == (song,true),"exact game and archive titles");
+        Check(!db.Resolve("앤씨아").Exact && !db.Resolve("Cata (feat. 앤시아)").Exact,
+            "partial or similar aliases cannot verify a score");
+        var changed = new Catalog([song with { Name="Different song" }]);
+        Check(!changed.Resolve(game).Exact,"alias requires the expected archive title");
+        var other = song with { Title=99999, Name=game };
+        var collision = new Catalog([song,other]);
+        Check(collision.Resolve(game).Song?.Title==other.Title &&
+            !collision.Search("앤씨아").Any(s=>s.Title==song.Title),"canonical title takes precedence");
+        var play = new Play { Title=song.Title, Button=4, Pattern="SC", Judge="NM", Rate=9997,
+            Raw=999716, Breaks=0, Mc=true, Ended=true };
+        var row = new Ui.Row(new(play,States.Review,""),db);
+        Check(db.Search("앤씨아").Any(s=>s.Title==song.Title) &&
+            new Ui.Criteria(Search:"앤씨아").Accept(row,0),"alias search in catalog and history");
+        Check(ScoreRequest.From(play,db).Name=="Cata (feat. NC.A)","archive request keeps canonical name");
+    }
+
     static void Core()
     {
         Catalog db = Catalog.Load();
@@ -56,6 +78,16 @@ internal static partial class Program
         Check(Capture.MonitorLoop.UseClient(CaptureMode.Client,true) &&
             !Capture.MonitorLoop.UseClient(CaptureMode.Windows,false),"capture overrides");
         Check(db.Songs.Length > 600, "db missing");
+        TitleAliasChecks(db);
+        TitleRecognitionChecks(db);
+        Check(Analyzer.RoundTitlePrefix([new("Long Title",.98),new("long title",.97)])=="LONGTITLE" &&
+            Analyzer.IsClippedTitle("LONGTITLE","Long Title (Extended Mix)") &&
+            !Analyzer.IsClippedTitle("LONGTITLE","Another Long Title") &&
+            !Analyzer.IsClippedTitle("LONGTITLE","Long Title"),"proper scoreboard prefix only");
+        Check(Analyzer.RoundTitlePrefix([new("Short",.99),new("Short",.99)])==null &&
+            Analyzer.RoundTitlePrefix([new("Long Title",.99),new("Long Title",.4)])==null &&
+            Analyzer.RoundTitlePrefix([new("Long Title",.99),new("Long Title",.99),
+                new("Other Title",.95),new("Other Title",.95)])==null,"short, weak or conflicting scoreboard titles");
         Check(db.Resolve("Alone").Song == null && db.Resolve("Alone", "Nauts").Song?.Title == 441, "duplicate song");
         Check(db.Get(0)?.ChartAt(6, "NM") != null, "id zero");
         Check(Analyzer.ParseRate("99.98%") == 9998 && Analyzer.ParseRate("100.01%") == null && Analyzer.ParseRate("9987") == null, "rate");
@@ -99,9 +131,9 @@ internal static partial class Program
         Play b = sample with { Round = 1, Side = 1, Judge = "HD", Ended = false, Left = new("me", 9957, 0) };
         for (int i = 0; i < 6; i++) Check(tracker.Observe(battle, b, i * 500 + 12000).Count == 0, "mid-round snapshot");
         tracker.Observe(battle, b with { Round = 2, Judge = "MX" }, 15700);
-        var done = tracker.Observe(battle, b with { Round = 2, Judge = "MX" }, 16000).Single();
-        Check(!done.Trusted && !done.Ended && done.Round == 1 && done.Judge == "HD", "round review");
-        Check(tracker.Flush() is { Round: 2, Judge: "MX" }, "new round");
+        Check(tracker.Observe(battle, b with { Round = 2, Judge = "MX" }, 16000).Count == 0,
+            "a later round cannot certify the previous live values");
+        Check(tracker.Current is { Round: 2, Judge: "MX" } && tracker.Flush()==null, "new round stays in memory");
         var strict = new Tracker();
         strict.Observe(result, sample with { Trusted = false }, 10);
         strict.Observe(result, sample with { Trusted = false }, 220);
@@ -110,7 +142,7 @@ internal static partial class Program
         Check(strict.Observe(result, sample, 850).Count == 1, "trusted sample sequence");
         Check(strict.Observe(result, sample, 990, true).Count == 0, "manual trigger dedup");
         var end = new Tracker();
-        var final = b with { Ended = true, Trusted = false };
+        var final = b with { Ended = true, Trusted = false, Gear=1, Breaks=0, IdentitySeen=true, Player="me" };
         end.Observe(battle, final, 0); end.Observe(battle, final, 350);
         Check(end.Observe(battle, final, 700).Count == 0, "MC effect alone cannot close a round");
         Check(end.Observe(battle, final with { Round = 2 }, 1100).Count == 0, "first transition sample");

@@ -77,9 +77,14 @@ internal sealed partial class Analyzer : IDisposable
             var (lead, leader) = ScoreLead(leadBox);
             bool clearGap = j == null && !BadgeText(j1) && !BadgeText(j2) &&
                 ClearBadgeGap(bgr, layout, judge);
-            var song = Identify(FindSong(title, composer, catalog), cover, catalog);
+            var text = FindSong(title, composer, catalog, out var prefix, roundPanel:true);
+            var song = IdentifyChart(text,catalog.Jackets?.Match(cover),composer,catalog);
             var (button, buttonOk) = Button(keys);
             var (pattern, patternOk) = Pattern(level);
+            // A prefix is provisional. Only a matching result row can complete this round.
+            bool clipped = prefix != null && buttonOk && patternOk &&
+                song.Jacket is { Conflict:false } && song.Song is { } candidate &&
+                IsClippedTitle(prefix,candidate.Name);
             var left = new SideResult(Nickname(name1, prefs.GameNick), Rate(rate1).Value, Number(break1, 4));
             var right = new SideResult(Nickname(name2, prefs.GameNick), Rate(rate2).Value, Number(break2, 4));
             int side = SelectSide(prefs, left.Nick, right.Nick);
@@ -114,7 +119,9 @@ internal sealed partial class Analyzer : IDisposable
                 CleanGap = clearGap && left.Rate != null && right.Rate != null && left.Nick.Length > 0 && right.Nick.Length > 0,
                 BadgeTextSeen = BadgeText(j1) || BadgeText(j2),
                 JudgeClash = j == null && JudgeOf(j1, default) != null && JudgeOf(j2, default) != null,
-                ChartSeen = (song.Certain || song.Jacket?.Agrees == true) && song.Song?.ChartAt(button, pattern) != null && song.Jacket?.Conflict != true,
+                ClippedRoundTitle = clipped,
+                ChartSeen = (clipped || song.Certain || song.Jacket?.Agrees == true) &&
+                    song.Song?.ChartAt(button, pattern) != null && song.Jacket?.Conflict != true,
                 Left = left,
                 Right = right,
                 Side = side,
@@ -123,7 +130,7 @@ internal sealed partial class Analyzer : IDisposable
                 Breaks = own?.Breaks,
                 Mc = own?.Breaks > 0 ? false : end ? true : null,
                 Ended = end,
-                Reason = song.Issue ?? reason + " 확인 필요"
+                Reason = clipped ? "긴 곡명 · 최종 결과표 대조 필요" : song.Issue ?? reason + " 확인 필요"
             };
             return new(layout, play, boxes, $"{round.Text} · {song.Label} {play.ChartLabel} · {j1.Text} / {j2.Text} · {left.Nick} {Format.Rate(left.Rate)} / {right.Nick} {Format.Rate(right.Rate)}");
         }
@@ -138,7 +145,7 @@ internal sealed partial class Analyzer : IDisposable
             using var rawBox = Field("SCORE", 1032, 945, 498, 124);
             using var breakBox = Field("BREAK", 1438, 229, 119, 46);
             using var badge = Field("MC", 1340, 632, 132, 154);
-            var song = Identify(FindSong(title, composer, catalog), cover, catalog);
+            var song = IdentifyChart(FindSong(title,composer,catalog),catalog.Jackets?.Match(cover),composer,catalog);
             if (!song.Certain && song.Jacket?.Agrees == true && title.Height < 32)
             {
                 // A flash crossing small text can merge strokes after fade correction.
@@ -265,8 +272,10 @@ internal sealed partial class Analyzer : IDisposable
 
     internal record Identification(Song? Song, string Label, bool Certain, JacketHit? Jacket, string? Issue);
     internal static Identification Identify((Song? Song, string Label, bool Certain) text, Mat region, Catalog db)
+        => Identify(text,db.Jackets?.Match(region),db);
+
+    static Identification Identify((Song? Song, string Label, bool Certain) text, JacketMatch? hit, Catalog db)
     {
-        var hit = db.Jackets?.Match(region);
         if (hit is not { Strong: true } || db.Get(hit.Title) is not { } cover)
             return new(text.Song, text.Label, text.Certain, null, null);
         bool agree = text.Song?.Title == cover.Title;
@@ -277,8 +286,59 @@ internal sealed partial class Analyzer : IDisposable
         return new(text.Song ?? cover, text.Label, text.Certain && agree, jacket, issue);
     }
 
-    (Song? Song, string Label, bool Certain) FindSong(Mat line, Mat artist, Catalog db)
+    readonly record struct TitleRead(Song? Song, string Label, bool Certain, Song? Printed);
+
+    internal static Song? PrintedVotes(Catalog db, IEnumerable<Reading> reads)
     {
+        Song? song = null;
+        int votes = 0;
+        foreach (var read in reads)
+        {
+            if (read.Confidence < .8 || db.PrintedCandidate(read.Text) is not { } candidate) continue;
+            if (song != null && song.Title != candidate.Title) return null;
+            song = candidate;
+            votes++;
+        }
+        return votes >= 2 ? song : null;
+    }
+
+    static Identification IdentifyTitle(TitleRead text, JacketMatch? hit, Catalog db)
+    {
+        var printed = hit is { Strong:true } ? text.Printed : null;
+        return Identify((printed ?? text.Song, text.Label, text.Certain || printed != null),hit,db);
+    }
+
+    Identification IdentifyChart(TitleRead text, JacketMatch? hit, Mat artist, Catalog db, bool online = false)
+    {
+        var song = IdentifyTitle(text,hit,db);
+        // A strong jacket plus a unique composer can recover a title outside the OCR alphabet.
+        if (text.Song == null && text.Printed == null &&
+            song is { Song: { } candidate, Jacket: { Conflict: false } jacket } &&
+            (online || candidate.Name.Any(c => PrintedTitle.IsHan(c) || c is '☆' or 'Ə' or 'ə')))
+        {
+            var credit = Catalog.Key(candidate.Composer);
+            bool Matches(Reading r) => r.Confidence >= .85 && Catalog.Key(r.Text) == credit;
+            bool Confirm(Mat line) => Matches(Ko.Read(line)) &&
+                (Matches(En.Read(line)) || Matches(Ko.Read(line,invert:true)));
+            if (credit.Length < 5 || db.Songs.Count(s => Catalog.Key(s.Composer) == credit) != 1) return song;
+            if (!Confirm(artist))
+            {
+                // Discard the empty tail of the wide artist field before the OCR model scales it.
+                using var tight = TrimInk(artist,86,Math.Max(2,artist.Height/6));
+                if (!Confirm(tight)) return song;
+            }
+            song = song with { Certain = true, Jacket = jacket with { Agrees = true }, Issue = null };
+        }
+        return song;
+    }
+
+    TitleRead FindSong(Mat line, Mat artist, Catalog db) =>
+        FindSong(line,artist,db,out _,roundPanel:false);
+
+    TitleRead FindSong(Mat line, Mat artist, Catalog db,
+        out string? prefix, bool roundPanel)
+    {
+        prefix = null;
         using var mask = TrimInk(line, 180, Math.Max(2, line.Height / 7), true);
         using var crop = TrimInk(line, 165, Math.Max(2, line.Height / 5));
         var initial = ReadPair(mask);
@@ -319,7 +379,10 @@ internal sealed partial class Analyzer : IDisposable
         }
         var candidates = Enumerable.Range(0, reads.Count).Where(i => matches[i].Song != null && reads[i].Confidence > .42)
             .OrderByDescending(i => matches[i].Exact).ThenByDescending(i => reads[i].Confidence).ToList();
-        if (candidates.Count == 0) return (null, reads.MaxBy(r => r.Confidence).Text, false);
+        if (roundPanel && crop.Width >= line.Width * .88 && !matches.Any(m => m.Exact))
+            prefix = RoundTitlePrefix(reads);
+        var printed = matches.Any(m => m.Exact) ? null : PrintedVotes(db,reads);
+        if (candidates.Count == 0) return new(null, reads.MaxBy(r => r.Confidence).Text, false, printed);
         int best = candidates[0];
         var song = matches[best].Song!;
         int votes = candidates.Count(i => matches[i].Exact && matches[i].Song!.Title == song.Title && reads[i].Confidence >= .65);
@@ -330,7 +393,23 @@ internal sealed partial class Analyzer : IDisposable
         bool unique = !candidates.Any(i => matches[i].Exact && matches[i].Song!.Title != song.Title &&
             !(longTitle && reads[i].Confidence < .55 && Catalog.Key(reads[i].Text).Length <= 4));
         bool certain = unique && matches[best].Exact && reads[best].Confidence >= .80 && votes >= 2;
-        return (song, reads[best].Text, certain);
+        return new(song, reads[best].Text, certain, printed);
+    }
+
+    internal static string? RoundTitlePrefix(IEnumerable<Reading> reads)
+    {
+        // The English reader may return only the Latin part of a mixed-language title.
+        var keys = reads.Where(r => r.Confidence >= .8).Select(r => Catalog.Key(r.Text))
+            .Where(key => key.Length >= 8).GroupBy(key => key).Where(g => g.Count() >= 2)
+            .Select(g => g.Key).ToArray();
+        var longest = keys.MaxBy(key => key.Length);
+        return longest != null && keys.All(key => longest.Contains(key,StringComparison.Ordinal)) ? longest : null;
+    }
+
+    internal static bool IsClippedTitle(string prefix, string title)
+    {
+        var full = Catalog.Key(title);
+        return full.Length > prefix.Length && full.StartsWith(prefix,StringComparison.Ordinal);
     }
 
     (int? Value, bool Certain) Button(Mat img)

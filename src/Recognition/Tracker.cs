@@ -7,7 +7,8 @@ internal sealed class Tracker
     Play? draft;
     string signature = "";
     int votes, missing;
-    int observedLane;
+    int observedLane, selectionVotes;
+    long selectionSince;
     bool committed;
     long first, lastValid, firstMissing;
     readonly JacketRetry retry = new();
@@ -72,11 +73,12 @@ internal sealed class Tracker
     public void ResetLane() => Active?.ResetLane();
     public bool CouldRematch => Active?.Tied == true;
     public bool WantRow(int round) => rounds.Keys.Any(n => n < 0) || rounds.TryGetValue(round, out var r) && !r.Final;
+    public bool WaitingForTable => interrupted && Active is { Paired:false };
     public bool NeedSummary => InMatch && rounds.Values.Any(r => !r.Final);
 
     public void ResetVotes(bool resumeCapture = false)
     {
-        votes = missing = hintVotes = 0;
+        votes = missing = hintVotes = selectionVotes = 0;
         signature = ""; advance = null;
         foreach (var state in rounds.Values) state.Interrupt(resumeCapture);
     }
@@ -99,7 +101,7 @@ internal sealed class Tracker
     void ClearMatch()
     {
         match = Guid.NewGuid().ToString("N");
-        nextSlot = number = 0; rounds.Clear(); advance = null;
+        selectionVotes = nextSlot = number = 0; rounds.Clear(); advance = null;
         spectator = rematchNotice = interrupted = false;
         mode = "";
     }
@@ -124,6 +126,7 @@ internal sealed class Tracker
     public List<Play> Observe(Layout layout, Play? sample, long ms, bool manual = false)
     {
         var events = new List<Play>();
+        if (layout.Kind != Screen.Select) selectionVotes = 0;
         MissingRoundData = false;
         Retrying = 0;
         if (layout.Kind != Screen.Round || sample is not { HasReading: true }) advance = null;
@@ -153,6 +156,13 @@ internal sealed class Tracker
                 if (layout.Kind == Screen.Other && lane == 0) { missing = 0; return events; }
             }
             if (missing++ == 0) firstMissing = ms;
+            // A bright BGA can briefly resemble selection. Other frames must
+            // never count towards confirming that a match was abandoned.
+            if (layout.Kind == Screen.Select && InMatch)
+            {
+                if (selectionVotes++ == 0) selectionSince = ms;
+                if (selectionVotes < 3 || ms - selectionSince < 600) return events;
+            }
             bool away = freestylePending ? missing >= 5 && ms - firstMissing > 5000 : ms - firstMissing > 1150;
             if (missing >= 2 && (layout.Kind == Screen.Select || away))
             {
@@ -355,7 +365,7 @@ internal sealed class Tracker
     {
         var events = new List<Play>();
         advance = null;
-        Retrying = missing = 0;
+        Retrying = missing = selectionVotes = 0;
         if (draft != null && Flush() is { } pending) events.Add(pending);
         committed = false;
         lastLayout = layout;
@@ -371,7 +381,7 @@ internal sealed class Tracker
             if (matches.Length != 1 || matches[0].Round is not int n || rounds.ContainsKey(n) ||
                 waiting.Count(x => x.Value.MatchesUnnumbered(matches[0])) != 1)
             {
-                if (rows.Count > 0 && state.UnmatchedTable(matches.Length > 0,rows[0].Summary) is { } review)
+                if (rows.Count > 0 && state.UnmatchedTable(matches.Length > 0,rows) is { } review)
                     events.Add(review);
                 continue;
             }

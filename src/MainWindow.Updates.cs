@@ -58,6 +58,13 @@ public partial class MainWindow
         }
     }
 
+    internal const string Changes0418 = """
+        • 래더와 VS 매치에서 점수판이 잠시 사라져도 플레이 중인 기록이 검토함에 남지 않도록 수정했습니다.
+        • 특수문자와 한자가 포함된 곡을 재킷과 곡 정보로 더 정확하게 인식합니다.
+        • 화면 전환과 판독 결과를 확인할 수 있는 진단 로그를 PC에 남깁니다.
+        • 래더와 VS 매치에서 점수판에 잘려 보이는 긴 곡명을 재킷과 최종 결과표로 확인합니다.
+        • 곡명 별칭을 지원해 Cata (feat. 앤씨아)를 Cata (feat. NC.A)로 인식하고 두 표기로 검색할 수 있습니다.
+        """;
     internal const string Changes0417 = """
         • 선곡과 플레이 중에 ‘판독 중’ 안내가 잘못 표시되는 문제를 수정했습니다.
         • 프리스타일과 선곡 화면에서 난이도가 불확실할 때만 별 개수를 참고합니다.
@@ -106,6 +113,7 @@ public partial class MainWindow
         catch (Exception) { /* Notes are optional and must never block the update. */ }
         if (closing || request != notesRequest) return;
         NotesBody.Text = !string.IsNullOrWhiteSpace(notes) ? notes :
+            version == "0.4.18" ? Changes0418 :
             version == "0.4.17" ? Changes0417 :
             version == "0.4.16" ? Changes0416 :
             version == "0.4.15" ? Changes0415 : "변경 사항을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";

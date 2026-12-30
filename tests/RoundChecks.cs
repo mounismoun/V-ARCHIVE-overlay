@@ -52,6 +52,20 @@ internal static partial class Program
         }
         foreach (var mode in new[] { "ladder","vs" })
         {
+            var lost = Mode(mode);
+            lost.Observe(b,Panel(1),500);
+            lost.Observe(b,Panel(1),800);
+            lost.Observe(off,null,900);
+            var selection = off with { Kind=Screen.Select };
+            Check(lost.Observe(selection,null,1600).Count==0 && lost.Observe(selection,null,2300).Count==0 &&
+                lost.InMatch && lost.Flush()==null,"brief false selection cannot discard or save a live panel");
+            lost.ObserveSummary(s,[Score(1)],3000);
+            Check(lost.ObserveSummary(s,[Score(1)],3500).Single().CanAuto(cfg),"summary after a false selection");
+            var quit = Mode(mode);
+            quit.Observe(b,Panel(1),500);
+            quit.Context("menu",1000);
+            Check(quit.Context("menu",1600).Count==0 && !quit.InMatch && quit.Flush()==null,
+                "leaving a match without any finish evidence");
             var capture = Mode(mode);
             capture.Observe(b,Panel(1),500);
             capture.Observe(b,Panel(1),800);
@@ -140,6 +154,12 @@ internal static partial class Program
             t.ObserveSummary(s,[row],m);
             return t.ObserveSummary(s,[row],m+300).Single();
         }
+        var kanji = plain with { Title=781,Name="脳天直撃",Jacket=new(781,"脳天直撃",true,false) };
+        var kanjiRow = Score(1) with { Title=781,Name=kanji.Name,ChartSeen=false,Jacket=new(781,kanji.Name,false,false) };
+        Check(Pair([kanji,kanji],kanjiRow).Trusted &&
+            !Pair([kanji,kanji],kanjiRow with { Jacket=null }).Trusted &&
+            !Pair([kanji,kanji],kanjiRow with { Left=new("",null,null,Raw:932690) }).Trusted,
+            "kanji summary requires independent panel, jacket and score agreement");
         var unknown = plain with { Round=null };
         foreach (string mode in new[]{"vs","ladder"})
         {
@@ -252,7 +272,7 @@ internal static partial class Program
             viewer.Flush()==null,"spectator excluded");
         var losing = Mode("ladder");
         losing.Observe(b,plain,900); losing.Observe(b,plain,1150); losing.Observe(off,null,1600);
-        Check(losing.Observe(off,null,11600).Single() is { Ended:false,Trusted:false },"long dark gap is not completion");
+        Check(losing.Observe(off,null,11600).Count==0 && losing.Flush()==null,"long dark gap is not completion");
         losing.Observe(b,plain,12000);
         losing.ObserveSummary(s,[Score(1)],12600);
         Check(losing.ObserveSummary(s,[Score(1)],12900).Single().Trusted,"resume tracking after interruption");

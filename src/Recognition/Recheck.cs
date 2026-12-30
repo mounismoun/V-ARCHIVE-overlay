@@ -109,17 +109,21 @@ internal static class Recheck
             p.Reason is RoundState.ComboIssue or RoundState.JudgeIssue or RoundState.ChartIssue)
         {
             if (!p.Ended || !p.ResultsMatched || !p.IdentitySeen || p.Conflict || read.Title != p.Title ||
-                !read.IdentitySeen || !read.ChartSeen || read.JudgeClash || read.Jacket?.Agrees != true ||
+                !read.IdentitySeen || !read.ChartSeen || read.JudgeClash ||
+                !(read.Jacket?.Agrees == true || read.ClippedRoundTitle && read.Jacket?.Title == p.Title) ||
                 scan.Layout.Kind != Screen.Round || summaryBytesForRound() is not { } summaryBytes) return null;
             var restored = RestoreRoundField(p,read,analyzer,image,scan.Layout);
             if (restored == null) return null;
             using var final = Cv2.ImDecode(summaryBytes,ImreadModes.Color);
             if (final.Empty()) return null;
             var row = analyzer.Read(final,catalog,cfg,wanted:n => n == p.Round).Rounds?.SingleOrDefault();
-            if (row is not { ChartSeen:true, Conflict:false, Ended:true } || row.Title != p.Title ||
+            if (row is not { Conflict:false, Ended:true } || row.Title != p.Title || !RoundState.RowChart(read,row) ||
+                read.ClippedRoundTitle && !row.ExactResultTitle ||
                 row.Button != p.Button || row.Pattern != p.Pattern || !RoundState.Aligned(read,row) ||
                 row.Left?.Raw != p.Left?.Raw || row.Right?.Raw != p.Right?.Raw ||
                 (p.Side == 1 ? row.Left?.Raw : row.Right?.Raw) != p.Raw) return null;
+            if (read.ClippedRoundTitle && read.Jacket is { } jacket)
+                restored = restored with { Jacket = jacket with { Agrees=true } };
             restored = restored with { Trusted = true, Reason = "", ChartDetail = null };
             return restored.CanAuto(cfg) && restored.Complete(catalog) ? restored : null;
         }

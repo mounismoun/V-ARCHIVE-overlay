@@ -59,29 +59,6 @@ internal sealed partial class Analyzer
         return full;
     }
 
-    Identification IdentifyOnline((Song? Song,string Label,bool Certain) text,Mat cover,Mat artist,Catalog db)
-    {
-        var song = Identify(text,cover,db);
-        // The English/Korean OCR models may return no title for a kanji-only song.
-        // Only accept a strong jacket corroborated by a unique, exact composer credit.
-        if (text.Song == null && song is { Song: { } candidate, Jacket: { Conflict: false } jacket })
-        {
-            var credit = Catalog.Key(candidate.Composer);
-            bool Matches(Reading r) => r.Confidence >= .85 && Catalog.Key(r.Text) == credit;
-            bool Confirm(Mat line) => Matches(Ko.Read(line)) &&
-                (Matches(En.Read(line)) || Matches(Ko.Read(line,invert:true)));
-            if (credit.Length < 5 || db.Songs.Count(s => Catalog.Key(s.Composer) == credit) != 1) return song;
-            if (!Confirm(artist))
-            {
-                // Discard the empty tail of the wide artist field before the OCR model scales it.
-                using var tight = TrimInk(artist,86,Math.Max(2,artist.Height/6));
-                if (!Confirm(tight)) return song;
-            }
-            song = song with { Certain = true, Jacket = jacket with { Agrees = true }, Issue = null };
-        }
-        return song;
-    }
-
     Analysis ReadOpen(Mat img, Layout layout, Catalog catalog, Preferences prefs)
     {
         bool group = layout.Kind == Screen.OpenGroup;
@@ -97,13 +74,13 @@ internal sealed partial class Analyzer
         using var artist = Field("ARTIST", 1030, 63, 725, 34);
         using var cover = Field("JACKET", 940, 19, 80, 80);
         var text = FindSong(line, artist, catalog);
-        var song = IdentifyOnline(text,cover,artist,catalog);
+        var song = IdentifyChart(text,catalog.Jackets?.Match(cover),artist,catalog,online:true);
         if (song.Jacket == null && catalog.Jackets?.Count > 0)
         {
             // Older result screens placed the same jacket higher in the header.
             boxes.RemoveAt(boxes.Count - 1);
             using var alternate = Field("JACKET", 940, 5, 80, 80);
-            song = IdentifyOnline(text,alternate,artist,catalog);
+            song = IdentifyChart(text,catalog.Jackets?.Match(alternate),artist,catalog,online:true);
         }
         bool clippedMx = false;
         (SideResult Data, bool Local, bool Certain) Panel(int cx, int header)

@@ -49,8 +49,9 @@ internal sealed partial class Analyzer
             using var white = new Mat();
             Cv2.BitwiseNot(songBox, white);
             using var title = TrimInk(white, 134, 4);
-            var names = new[] { Ko.Read(title), En.Read(title), En.Read(songBox) };
+            var names = new List<Reading> { Ko.Read(title), En.Read(title), En.Read(songBox) };
             var text = names.Select(read => catalog.Resolve(read.Text)).Where(m => m.Song != null).OrderByDescending(m => m.Exact).FirstOrDefault();
+            bool anyExact = text.Exact;
             // A one-pixel border at the edge of the white strip can be mistaken for
             // part of the title. Retry inside the border without truncating long titles.
             if (!text.Exact)
@@ -60,27 +61,34 @@ internal sealed partial class Analyzer
                 using var clean = TrimInk(inner,134,4);
                 var english = En.Read(clean);
                 var korean = Ko.Read(clean);
+                names.Add(english);
+                names.Add(korean);
                 var a = catalog.Resolve(english.Text);
                 var b = catalog.Resolve(korean.Text);
+                anyExact |= a.Exact || b.Exact;
+                if (text.Song == null && (a.Exact || b.Exact))
+                    text = (a.Exact ? a.Song : b.Song,false);
                 if (a.Exact && b.Exact && a.Song?.Title == b.Song?.Title &&
                     Math.Max(english.Confidence,korean.Confidence) >= .8) text = a;
             }
             using var cover = Crop("JACKET", 100, 74, 120, 120);
-            var identified = Identify((text.Song, names[0].Text, text.Exact), cover, catalog);
-            if (identified.Jacket == null && catalog.Jackets?.Count > 0)
+            var printed = anyExact ? null : PrintedVotes(catalog,names);
+            var hit = catalog.Jackets?.Match(cover);
+            if (hit is not { Strong:true } && catalog.Jackets?.Count > 0)
             {
                 boxes.RemoveAt(boxes.Count - 1);
                 using var inset = Crop("JACKET", 101, 78, 117, 117);
-                identified = Identify((text.Song, names[0].Text, text.Exact), inset, catalog);
+                hit = catalog.Jackets.Match(inset);
+                if (hit is not { Strong:true } && (text.Song == null || printed != null))
+                    hit = catalog.Jackets.Match(cover,summary:true);
             }
+            var identified = IdentifyTitle(new(text.Song,names[0].Text,text.Exact,printed),hit,catalog);
             // A result row has no composer. For duplicate titles require both
             // the exact name and a strong jacket match. Pair still checks the
             // specific song ID against the in-game panel.
-            if (text.Song == null)
+            if (text.Song == null && printed == null)
             {
                 var candidate = identified.Song;
-                if (candidate == null && catalog.Jackets?.Match(cover,summary:true) is { Strong:true } hit)
-                    candidate = catalog.Get(hit.Title);
                 if (candidate != null && names.Any(r => r.Confidence >= .8 &&
                     Catalog.Key(r.Text) == Catalog.Key(candidate.Name)))
                     identified = new(candidate,candidate.Name,true,new(candidate.Title,candidate.Name,true,false),null);
@@ -100,6 +108,7 @@ internal sealed partial class Analyzer
                 Profile = prefs.Profile, Round = n, Title = song.Title, Name = song.Name,
                 Button = button, Pattern = pattern, Left = left, Right = right,
                 Jacket = identified.Jacket,
+                ExactResultTitle = identified.Certain,
                 ChartSeen = identified.Certain || identified.Jacket?.Agrees == true, Ended = true, Reason = identified.Issue ?? "대전 결과 · 본인 열, 정확도, 판정, MC 확인"
             });
         }

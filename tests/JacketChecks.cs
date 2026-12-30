@@ -50,7 +50,7 @@ internal static partial class Program
             var live = bad with { Ended = false, Round = 1, Left = new("A", 9950+i, 1), Side = 1, Rate = 9950+i };
             Check(battle.Observe(board, live, 300*i).Count == 0, "retry exhaustion cannot end gameplay");
         }
-        Check(battle.Flush() is { Rate: 9957, Conflict: true }, "retain live rate after conflict");
+        Check(battle.Current is { Rate: 9957, Conflict: true } && battle.Flush()==null, "retain live rate after conflict");
         var summary = frame with { Kind = Screen.MatchResult };
         var row = bad with { Round = 1, Left = new("", null, null, Raw: 995700), Right = new("", null, null, Raw: 999000), Rate = null };
         var matched = new Tracker();

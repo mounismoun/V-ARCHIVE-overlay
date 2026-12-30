@@ -90,7 +90,7 @@ internal static partial class Program
             Check(!w.UpdateBar.IsVisible && w.AppVersion.Text.Contains(AppUpdates.Version),"defer and show version");
             updater.Offline = true;
             Press(w.CurrentNotes);
-            Check(w.NotesBody.Text.Contains("판독 중"),"offline notes for installed build");
+            Check(w.NotesBody.Text.Contains("곡명 별칭"),"offline notes for installed build");
             Press(w.NotesClose);
             Press(w.CheckUpdate);
             Wait(() => w.CheckUpdate.IsEnabled);

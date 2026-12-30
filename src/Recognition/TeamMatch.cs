@@ -98,7 +98,7 @@ internal sealed partial class Analyzer
         using var artist = Field("ARTIST",1732,170,615,34);
         using var cover = Field("JACKET",1599,107,120,120);
         var text = FindSong(line,artist,db);
-        var song = IdentifyOnline(text,cover,artist,db);
+        var song = IdentifyChart(text,db.Jackets?.Match(cover),artist,db,online:true);
         var errors = new List<string>();
         if (!song.Certain) errors.Add(song.Issue ?? "곡명");
         if (!keyOk) errors.Add("버튼");

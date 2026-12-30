@@ -32,6 +32,14 @@ internal sealed class Catalog
     public readonly Song[] Songs;
     private readonly Dictionary<int, Song> ids;
     private readonly Dictionary<string, Song[]> names;
+    // Verified in-game titles only. Keep aliases out of fuzzy matching and archive requests.
+    private static readonly (int Title, string ArchiveName, string GameName)[] titleAliases =
+    [
+        (657, "Cata (feat. NC.A)", "Cata (feat. 앤씨아)")
+    ];
+    private readonly Dictionary<string, Song> aliases;
+    private readonly ILookup<int, string> aliasKeys;
+    readonly Dictionary<string, Song> printedTitles;
     public static string Bundled => Path.Combine(AppContext.BaseDirectory, "Data", "songs.json");
     public static Catalog Load(string? file = null) => new(Format.Decode<Song[]>(File.ReadAllText(file ?? Bundled)));
     public Storage.JacketCache? Jackets { get; }
@@ -47,14 +55,29 @@ internal sealed class Catalog
         Songs = songs.Select(s => labels.TryGetValue(s.DlcCode,out var pack) ? s with { PackName = pack } : s).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         ids = Songs.ToDictionary(s => s.Title);
         names = Songs.GroupBy(s => Key(s.Name)).ToDictionary(g => g.Key, g => g.ToArray());
+        // A catalog refresh may add a real title with the same key or replace a song.
+        aliases = titleAliases
+            .Where(a => ids.TryGetValue(a.Title, out var song) && Key(song.Name) == Key(a.ArchiveName))
+            .GroupBy(a => Key(a.GameName))
+            .Where(g => g.Key.Length > 0 && !names.ContainsKey(g.Key) && g.Count() == 1)
+            .ToDictionary(g => g.Key, g => ids[g.Single().Title]);
+        aliasKeys = aliases.ToLookup(pair => pair.Value.Title, pair => pair.Key);
+        // OCR alternatives are never exact matches for search, uploads or jacket-free reads.
+        printedTitles = Songs.SelectMany(song => PrintedTitle.Keys(song.Name).Select(key => (key,song)))
+            .Where(x => !names.ContainsKey(x.key) && !aliases.ContainsKey(x.key))
+            .GroupBy(x => x.key).Where(g => g.Count() == 1)
+            .ToDictionary(g => g.Key, g => g.Single().song);
     }
     public Song? Get(int? id) => id.HasValue ? ids.GetValueOrDefault(id.Value) : null;
     public static string Key(string value) => new(value.Normalize(NormalizationForm.FormKC).ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
+    internal Song? PrintedCandidate(string text) => printedTitles.GetValueOrDefault(Key(text));
     public bool Ambiguous(Song song) => names[Key(song.Name)].Length > 1;
+    internal bool MatchesAlias(int? title, string key) =>
+        title is int id && aliasKeys.Contains(id) && aliasKeys[id].Any(alias => alias.Contains(key));
     public IEnumerable<Song> Search(string query)
     {
         string key = Key(query);
-        return Songs.Where(s => Key(s.Name).Contains(key) || Key(s.Composer).Contains(key) || s.Title.ToString() == query)
+        return Songs.Where(s => Key(s.Name).Contains(key) || Key(s.Composer).Contains(key) || MatchesAlias(s.Title,key) || s.Title.ToString() == query)
                     .OrderByDescending(s => Key(s.Name) == key).ThenByDescending(s => Key(s.Name).StartsWith(key));
     }
 
@@ -69,6 +92,7 @@ internal sealed class Catalog
             var filtered = exact.Where(s => Key(s.Composer) == Key(composer)).ToArray();
             return filtered.Length == 1 ? (filtered[0], true) : (null, false);
         }
+        if (aliases.TryGetValue(key, out var alias)) return (alias, true);
         if (key.Length < 4 || key.Length > 110) return (null, false);
         var max = Math.Max(1, key.Length / 4);
         var possible = names.Where(p => p.Value.Length == 1 && Math.Abs(p.Key.Length - key.Length) <= max)
@@ -163,6 +187,8 @@ internal record Play
     public int? Lead { get; init; }
     public int Leader { get; init; }
     public bool ChartSeen { get; init; }
+    [JsonIgnore] public bool ClippedRoundTitle { get; init; }
+    [JsonIgnore] public bool ExactResultTitle { get; init; }
     public string? ChartDetail { get; init; }
     public bool Rewind { get; init; }
     public bool PositionVerified { get; init; }

@@ -48,9 +48,9 @@ internal sealed partial class Analyzer
 
         using var title = Crop(1036,720,995,60,false);
         using var artist = Crop(116,410,650,44);
-        var text = FindSong(title,artist,db);
+        var text = IdentifyChart(FindSong(title,artist,db),hit,artist,db);
         if (!text.Certain)
-            throw new InvalidDataException($"재킷은 {song.Name}으로 인식했지만 곡명을 두 번 정확히 읽지 못했습니다. 선택 행의 글자가 선명할 때 다시 눌러 주세요.");
+            throw new InvalidDataException($"재킷은 {song.Name}으로 인식했지만 곡 정보를 확정하지 못했습니다. 선택 행의 글자가 선명할 때 다시 눌러 주세요.");
         if (text.Song?.Title != song.Title)
             throw new InvalidDataException($"선택 행의 곡명({text.Label})과 재킷({song.Name})이 다릅니다. 곡 이동이 끝난 뒤 다시 눌러 주세요.");
         using var key = Crop(112,193,100,96);

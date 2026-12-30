@@ -7,6 +7,36 @@ namespace VTrack.Tests;
 
 internal static partial class Program
 {
+    static int AliasEvidenceChecks(Analyzer analyzer, Catalog catalog, string[] args)
+    {
+        var cache = new JacketCache(args[1]);
+        var db = new Catalog(catalog.Songs,cache);
+        cache.Load(db,null,null,default).GetAwaiter().GetResult();
+        var cfg = new Preferences { UserNo=7 };
+        var bytes = File.ReadAllBytes(args[2]);
+        using var frame = Cv2.ImDecode(bytes,ImreadModes.Color);
+        var p = analyzer.Read(frame,db,cfg).Result ?? throw new Exception("Missing Cata result");
+        Check(p is { Title:657, Button:4, Pattern:"SC", Raw:999716, Rate:9997, Breaks:0, Mc:true,
+            Jacket.Agrees:true } && Tracker.VerifiedFrame(p),"Cata game title matches archive jacket");
+        var folder = Scratch();
+        try
+        {
+            using var store = new Store(folder);
+            store.Settings = cfg;
+            var old = p with { Trusted=false, ValuesVerified=false, StableReadings=5,
+                Jacket=p.Jacket! with { Agrees=false }, Reason="곡명과 재킷 일치 여부 확인 필요",
+                Picture=new(bytes,p.At,"result") };
+            Check(store.Save(old,db,true,false)?.Status==States.Review && store.Attach(old)==null,"Cata review");
+            var saved = Recheck.Apply(store,db,cfg,store.Get(old.Id)!.Play,analyzer,true,default);
+            Check(saved?.Status==States.Pending && saved.Play.CanAuto(cfg) && saved.Play.Raw==p.Raw &&
+                saved.Play.Title==657 && saved.Play.Name==db.Get(657)!.Name && saved.Play.Jacket?.Agrees==true,
+                "Cata retry preserves canonical song and queues locally");
+            Console.WriteLine($"PASS {saved!.Play.Name} {p.Button}B {p.Pattern} {p.Raw} {saved.Status}");
+        }
+        finally { Clean(folder); }
+        return 0;
+    }
+
     static int ChartEvidenceChecks(Analyzer analyzer, Catalog catalog, string[] args)
     {
         var cache = new JacketCache(args[1]);

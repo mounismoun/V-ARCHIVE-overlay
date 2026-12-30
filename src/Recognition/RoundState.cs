@@ -13,14 +13,14 @@ internal sealed class RoundState(string match, int attempt, string mode)
     int lane, laneVotes, unmatchedTables;
     public int VerifiedLane => laneVotes >= 2 && sideVotes >= 2 && !sideConflict ? lane : 0;
     public void ResetLane() { lane = laneVotes = 0; mc = false; }
-    int side, sideVotes, chartVotes, badgeVotes, normalVotes, tieVotes, rowVotes;
+    int side, sideVotes, chartVotes, fullChartVotes, badgeVotes, normalVotes, tieVotes, rowVotes;
     long firstNormal, lastNormal, lastTime = -1, rowAt = -1;
     string? badge, rowKey, emitted, player;
     bool sideConflict, judgeConflict, chartConflict, mc, retryNextTable;
     long finishAt;
     int? finishRate;
     bool OwnFinish(int? rate) => mc && finishRate == rate && rate != null && lastTime - finishAt <= 3800;
-    Play? chart;
+    Play? chart, endRow;
     public Play? Last { get; private set; }
     public bool Paired { get; private set; }
     public bool Final { get; private set; }
@@ -72,6 +72,7 @@ internal sealed class RoundState(string match, int attempt, string mode)
     {
         if (ms <= lastTime || Final) return;
         lastTime = ms;
+        endRow = null;
         var p = live.Observe(input);
         if (p.AmbiguousSide) sideConflict = true;
         if (p is { Side: 1 or 2, IdentitySeen: true } && !string.IsNullOrWhiteSpace(p.Player))
@@ -92,6 +93,7 @@ internal sealed class RoundState(string match, int attempt, string mode)
                 chartConflict = true;
             chart = p with { Picture = null };
             chartVotes++;
+            if (!p.ClippedRoundTitle) fullChartVotes++;
         }
         if (p.JudgeClash) judgeConflict = true;
         if (p.Judge is "HD" or "MX")
@@ -125,6 +127,7 @@ internal sealed class RoundState(string match, int attempt, string mode)
             Button = chart?.Button ?? p.Button ?? Last?.Button, Pattern = chart?.Pattern ?? p.Pattern ?? Last?.Pattern,
             Player = player ?? p.Player, IdentitySeen = sideVotes >= 2 && !sideConflict,
             ChartSeen = chartVotes >= 2 && !chartConflict && !p.Conflict,
+            ClippedRoundTitle = chartVotes >= 2 && fullChartVotes < 2,
             Judge = judge, Rate = own?.Rate, Breaks = own?.Breaks,
             Mc = own?.Breaks > 0 ? false : own?.Breaks == 0 && OwnFinish(own.Rate) ? true : null,
             Ended = false, Trusted = false
@@ -146,15 +149,20 @@ internal sealed class RoundState(string match, int attempt, string mode)
         if (Last == null || own?.Rate != null && own.Breaks != null || Last.Rate == null)
             Last = p;
         else Last = Last with { Judge = judge, IdentitySeen = p.IdentitySeen, ChartSeen = p.ChartSeen,
+            ClippedRoundTitle = p.ClippedRoundTitle,
             Jacket = p.Conflict ? p.Jacket : Last.Jacket, Reason = p.Conflict ? p.SongCheck : Last.Reason };
     }
     bool normalSeen;
     public Play? Pending(string reason)
     {
         if (Last == null || Final || emitted != null) return null;
+        // Losing the panel (including a focus change or the next round) says
+        // nothing about the last captured score. Keep tracking it in memory only.
+        bool finished = Last is { Mc:true, Breaks:0 } && OwnFinish(Last.Rate);
+        if (!finished && endRow == null) return null;
         emitted = "pending";
         if (Last.Round == null) reason = "라운드 번호 미표시 · " + reason;
-        return Last with { Trusted = false, Ended = false, Provisional = true,
+        return Last with { Trusted = false, Ended = false, Provisional = true, Summary = endRow?.Summary,
             Reason = Last.Conflict ? Last.SongCheck : reason };
     }
 
@@ -173,17 +181,27 @@ internal sealed class RoundState(string match, int attempt, string mode)
             recent.Count(x => x.Time > aligned.Time && x.Panel.Lead != null) >= 2) return null;
         return aligned.Panel;
     }
-    public Play? UnmatchedTable(bool ambiguous, ImageProof? summary)
+    public Play? UnmatchedTable(bool ambiguous, IReadOnlyList<Play> rows)
     {
         rowVotes = 0;
         // A cumulative table can show earlier rounds before the current row fades in.
         if (!ambiguous && ++unmatchedTables < 5) return null;
-        var pending = Pending("결과표에서 일치하는 라운드를 하나로 확정하지 못했습니다.");
-        return pending == null ? null : pending with { Summary=summary };
+        endRow = rows.FirstOrDefault(r => Last != null && r.Ended && r.Profile == Last.Profile &&
+            r.Title == Last.Title && Aligned(Last,r));
+        return Pending("결과표에서 일치하는 라운드를 하나로 확정하지 못했습니다.");
     }
+    // A kanji-only summary has no readable credit. Its jacket must match a
+    // separately verified panel as well as both final scores and the lead.
+    internal static bool RowChart(Play panel, Play row) => row.ChartSeen ||
+        row.Jacket is { Conflict:false } jacket && jacket.Title == row.Title &&
+        row.Name.Any(PrintedTitle.IsHan) && panel.Title == row.Title &&
+        panel is { ChartSeen:true, ClippedRoundTitle:false, Jacket.Agrees:true } &&
+        panel.Jacket.Title == row.Title && Aligned(panel,row);
+
     public bool MatchesUnnumbered(Play row) =>
         Last is { Round:null, ChartSeen:true, Conflict:false } && !Final && SameChart(row) &&
-        row is { Round:>=1 and <=9, ChartSeen:true, Conflict:false, Ended:true } && AlignedPanel(row) != null;
+        row is { Round:>=1 and <=9, Conflict:false, Ended:true } && RowChart(Last,row) &&
+        (!Last.ClippedRoundTitle || row.ExactResultTitle) && AlignedPanel(row) != null;
 
     public Play? Pair(Play input, long ms, bool late)
     {
@@ -194,7 +212,9 @@ internal sealed class RoundState(string match, int attempt, string mode)
         unmatchedTables = 0;
         rowAt = ms;
         var row = result.Observe(input);
-        string key = $"{row.Round}/{row.Title}/{row.Button}/{row.Pattern}/{row.Left!.Raw}/{row.Right!.Raw}/{row.Conflict}/{row.ChartSeen}";
+        endRow = SameChart(row) && Aligned(Last,row) ? row : null;
+        bool titleConfirmed = !Last.ClippedRoundTitle || row.ExactResultTitle;
+        string key = $"{row.Round}/{row.Title}/{row.Button}/{row.Pattern}/{row.Left!.Raw}/{row.Right!.Raw}/{row.Conflict}/{row.ChartSeen}/{titleConfirmed}";
         if (key != rowKey) { rowVotes = 0; rowKey = key; }
         if (++rowVotes < 2 || result.Pending > 0 || emitted == key) return null;
         bool inferred = Last.Round == null;
@@ -204,7 +224,7 @@ internal sealed class RoundState(string match, int attempt, string mode)
         var panel = AlignedPanel(row);
         var p = panel ?? Last;
         bool sameChart = row.Title == p.Title && row.Button != null && row.Button == p.Button &&
-            row.Pattern != null && row.Pattern == p.Pattern && row.ChartSeen;
+            row.Pattern != null && row.Pattern == p.Pattern && RowChart(p,row) && titleConfirmed;
         var merged = Tracker.MergeRound(p, row) with
         {
             Id = id, Profile = p.Profile, MatchId = match, Attempt = attempt, MatchMode = mode, At = p.At,
@@ -216,6 +236,8 @@ internal sealed class RoundState(string match, int attempt, string mode)
             ChartDetail = ChartDiagnostic(p,row),
             Evidence = inferred ? "양쪽 점수와 채보로 라운드 확인" : "점수판과 결과표 대조"
         };
+        if (sameChart && Last.ClippedRoundTitle && merged.Jacket is { Conflict:false } jacket && jacket.Title == row.Title)
+            merged = merged with { Jacket = jacket with { Agrees=true } };
         Paired = true;
         emitted = key;
         return Decide(merged, sameChart, panel != null);
@@ -230,7 +252,8 @@ internal sealed class RoundState(string match, int attempt, string mode)
         else if (row.Button != panel.Button) issues.Add($"버튼 수가 다릅니다. 점수판 {panel.Button}B, 결과표 {row.Button}B");
         if (row.Pattern == null) issues.Add("결과표에서 난이도를 읽지 못했습니다.");
         else if (row.Pattern != panel.Pattern) issues.Add($"난이도가 다릅니다. 점수판 {panel.Pattern}, 결과표 {row.Pattern}");
-        if (!row.ChartSeen) issues.Add("결과표의 곡명과 재킷으로 곡을 확정하지 못했습니다.");
+        if (!RowChart(panel,row)) issues.Add("결과표의 곡명과 재킷으로 곡을 확정하지 못했습니다.");
+        else if (panel.ClippedRoundTitle && !row.ExactResultTitle) issues.Add("결과표에서 전체 곡명을 확인하지 못했습니다.");
         return issues.Count == 0 ? null : string.Join("\n",issues);
     }
 
@@ -240,7 +263,9 @@ internal sealed class RoundState(string match, int attempt, string mode)
         Paired = true;
         emitted = "tie";
         var p = recent[^1].Panel;
-        return Decide(p with { Ended = true, ResultsMatched = true, Evidence = "동점·재경기 안내와 점수판 초기화" }, true, true);
+        // A rematch has no independent summary to corroborate a clipped title.
+        return Decide(p with { Ended = true, ResultsMatched = true, Evidence = "동점·재경기 안내와 점수판 초기화" },
+            fullChartVotes >= 2, true);
     }
 
     Play Decide(Play p, bool sameChart, bool aligned)

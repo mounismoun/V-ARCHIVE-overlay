@@ -12,6 +12,7 @@ internal sealed class Row(LedgerRow item,Catalog catalog)
     public string When => Date.ToString(Date.Year == DateTime.Now.Year ? "MM.dd   HH:mm" : "yy.MM.dd  HH:mm");
     public string Name => Song?.Name ?? (string.IsNullOrWhiteSpace(Play.Name) ? "곡 미확인" : Play.Name);
     public string Author => Song?.Composer ?? "";
+    public bool MatchesAlias(string key) => catalog.MatchesAlias(Play.Title,key);
     public string Dlc => Song?.PackName ?? "";
     public string Info => $"{Name}\n{Author}  ·  {Dlc}\n{Play.Mode}  ·  {FullChart}";
     public int? Level => Song?.ChartAt(Play.Button,Play.Pattern)?.Level;
@@ -54,7 +55,7 @@ internal record Criteria(int Period = 0, string Search = "", int? Button = null,
             Mode != null && p.Category != Mode || Status != null && r.Status != Status || Title != null && p.Title != Title) return false;
         if (Search.Length == 0) return true;
         string q = Catalog.Key(Search);
-        return q.Length > 0 && (Catalog.Key(r.Name).Contains(q) || Catalog.Key(r.Author).Contains(q)) ||
+        return q.Length > 0 && (Catalog.Key(r.Name).Contains(q) || Catalog.Key(r.Author).Contains(q) || r.MatchesAlias(q)) ||
             r.Name.Contains(Search,StringComparison.OrdinalIgnoreCase) || r.Author.Contains(Search,StringComparison.OrdinalIgnoreCase) ||
             p.Title?.ToString() == Search;
     }

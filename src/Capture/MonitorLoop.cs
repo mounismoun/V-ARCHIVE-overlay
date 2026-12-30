@@ -48,15 +48,22 @@ internal sealed class MonitorLoop : IDisposable
     readonly Func<Preferences> settings;
     readonly Action<Feed> update;
     readonly Action<Play> save;
+    readonly RecognitionLog? log;
     readonly Action<int>? leaveResult;
     readonly Func<IntPtr> findGame, foreground;
     readonly Func<Task<bool>> requestBorderless;
     public MonitorLoop(Func<Catalog> db, Func<Preferences> config, Action<Feed> onFrame, Action<Play> onSave,
         Func<IntPtr>? window = null, Func<IntPtr>? active = null, Action<int>? leaveResult = null,
-        Func<Task<bool>>? requestBorderless = null)
+        Func<Task<bool>>? requestBorderless = null, string? logRoot = null)
     {
         findGame = window ?? Desktop.FindGame; foreground = active ?? Desktop.GetForegroundWindow;
-        songs = db; settings = config; update = onFrame; save = onSave;
+        songs = db; settings = config; update = onFrame;
+        if (logRoot != null) log = new(logRoot);
+        save = p =>
+        {
+            log?.Record("decision",p);
+            onSave(p);
+        };
         this.leaveResult = leaveResult;
         this.requestBorderless = requestBorderless ?? GameCapture.RequestBorderless;
     }
@@ -161,6 +168,7 @@ internal sealed class MonitorLoop : IDisposable
                     if (CheckSelection(f)) continue;
                     if (f.Game == 0)
                     {
+                        log?.Record("game-closed",tracker.Current);
                         if (tracker.Flush() is { } unfinished) save(unfinished);
                         analyzer.SetLiveCache(false);
                         progress = null;
@@ -172,6 +180,7 @@ internal sealed class MonitorLoop : IDisposable
                     catch (Exception e) when (e is OpenCVException or InvalidDataException or ArgumentException or OverflowException or
                         Microsoft.ML.OnnxRuntime.OnnxRuntimeException or System.Runtime.InteropServices.COMException)
                     {
+                        log?.Record($"read-error screen={f.Layout.Kind} type={e.GetType().Name}");
                         string message = $"게임 화면({f.Image.Width}×{f.Image.Height})을 읽지 못했습니다. 창이 잘리지 않았는지 확인하고 창 모드 또는 보더리스로 전환해 주세요.";
                         update(new Feed(f.Game,message,Failure:message));
                     }
@@ -410,6 +419,7 @@ internal sealed class MonitorLoop : IDisposable
             analyzer.SetLiveCache(false);
             exit.Reset();
             unreadSince = -1; warned = false; nextResultScan = 0;
+            log?.Record("capture-reset",tracker.Current);
             if (previous?.Gear != cfg.Gear) tracker.ResetLane();
             tracker.ResetVotes(resumeCapture:previous?.Gear == cfg.Gear); reader.Reset(); gears = new();
         }
@@ -505,6 +515,7 @@ internal sealed class MonitorLoop : IDisposable
             actions.AddRange(tracker.Observe(layout,p,f.Ms));
         }
         if (layout.Kind != Screen.Round) { panel = null; lastValues = null; }
+        log?.Observe(layout.Kind,tracker.Current,tracker.WaitingForTable,scan?.Rounds?.Count ?? 0);
         bool shortResult = exit.Observe(layout,scan?.Result,tracker.Settled,f.Ms,f.Waiting);
         foreach (var p in actions)
             save(shortResult && !p.Battle && !p.Trusted && !p.Conflict && p.StableReadings < ReviewIssues.Required
@@ -551,5 +562,9 @@ internal sealed class MonitorLoop : IDisposable
             (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,tracker.Settled,tracker.MissingRoundData,detected,
             tracker.Retrying,selectedSong,failure,Progress:progress));
     }
-    public void Dispose() => analyzer.Dispose();
+    public void Dispose()
+    {
+        log?.Dispose();
+        analyzer.Dispose();
+    }
 }

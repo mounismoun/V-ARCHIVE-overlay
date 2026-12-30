@@ -78,10 +78,10 @@ internal static partial class Program
         Check(two.Observe(board,next,700).Count == 0 && two.Current?.Round == 1, "ignore single changed round");
         two.Observe(board,start,900);
         two.Observe(other,null,1000);
-        Check(!two.Observe(other,null,6500).Single().Ended, "loading alone is inconclusive");
+        Check(two.Observe(other,null,6500).Count==0, "loading alone is inconclusive");
         Check(two.Observe(board,next,8000).Count == 0, "require consecutive round readings");
         Check(two.Observe(board,next,8500).Count == 0 && two.Current?.Round == 2, "advance without duplicating unresolved play");
-        Check(two.Flush()?.Judge == "MX", "judge isolated per round");
+        Check(two.Current?.Judge == "MX" && two.Flush()==null, "judge isolated per round");
         var mismatch = Tracker.MergeRound(start,row);
         Check(mismatch.Rate == start.Rate && mismatch.Reason.Contains("불일치"),"do not overwrite rate with raw");
         var filter = new GearFilter();
