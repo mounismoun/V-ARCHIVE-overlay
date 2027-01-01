@@ -58,6 +58,10 @@ public partial class MainWindow
         }
     }
 
+    internal const string Changes0419 = """
+        • DataErr0r처럼 숫자와 영문자가 비슷하게 보이는 곡명을 재킷과 함께 확인합니다.
+        • 한글 곡명과 반복되는 특수문자의 인식을 개선했습니다.
+        """;
     internal const string Changes0418 = """
         • 래더와 VS 매치에서 점수판이 잠시 사라져도 플레이 중인 기록이 검토함에 남지 않도록 수정했습니다.
         • 특수문자와 한자가 포함된 곡을 재킷과 곡 정보로 더 정확하게 인식합니다.
@@ -113,6 +117,7 @@ public partial class MainWindow
         catch (Exception) { /* Notes are optional and must never block the update. */ }
         if (closing || request != notesRequest) return;
         NotesBody.Text = !string.IsNullOrWhiteSpace(notes) ? notes :
+            version == "0.4.19" ? Changes0419 :
             version == "0.4.18" ? Changes0418 :
             version == "0.4.17" ? Changes0417 :
             version == "0.4.16" ? Changes0416 :

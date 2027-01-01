@@ -51,7 +51,6 @@ internal sealed partial class Analyzer
             using var title = TrimInk(white, 134, 4);
             var names = new List<Reading> { Ko.Read(title), En.Read(title), En.Read(songBox) };
             var text = names.Select(read => catalog.Resolve(read.Text)).Where(m => m.Song != null).OrderByDescending(m => m.Exact).FirstOrDefault();
-            bool anyExact = text.Exact;
             // A one-pixel border at the edge of the white strip can be mistaken for
             // part of the title. Retry inside the border without truncating long titles.
             if (!text.Exact)
@@ -65,14 +64,13 @@ internal sealed partial class Analyzer
                 names.Add(korean);
                 var a = catalog.Resolve(english.Text);
                 var b = catalog.Resolve(korean.Text);
-                anyExact |= a.Exact || b.Exact;
                 if (text.Song == null && (a.Exact || b.Exact))
                     text = (a.Exact ? a.Song : b.Song,false);
                 if (a.Exact && b.Exact && a.Song?.Title == b.Song?.Title &&
                     Math.Max(english.Confidence,korean.Confidence) >= .8) text = a;
             }
             using var cover = Crop("JACKET", 100, 74, 120, 120);
-            var printed = anyExact ? null : PrintedVotes(catalog,names);
+            var printed = text.Exact ? null : PrintedVotes(catalog,names);
             var hit = catalog.Jackets?.Match(cover);
             if (hit is not { Strong:true } && catalog.Jackets?.Count > 0)
             {

@@ -66,6 +66,7 @@ internal static partial class Program
         using var engine = new Analyzer();
         var db = Catalog.Load();
         if (args[0] == "--ladder-stop") return LadderStop(engine,db,args);
+        if (args[0] == "--title-sweep") return TitleSweep(engine,db);
         if (args[0] == "--title-evidence") return TitleEvidence(engine,db,args);
         if (args[0] == "--alias-evidence") return AliasEvidenceChecks(engine,db,args);
         if (args[0] == "--chart-evidence") return ChartEvidenceChecks(engine,db,args);

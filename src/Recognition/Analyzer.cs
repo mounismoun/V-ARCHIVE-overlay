@@ -145,7 +145,7 @@ internal sealed partial class Analyzer : IDisposable
             using var rawBox = Field("SCORE", 1032, 945, 498, 124);
             using var breakBox = Field("BREAK", 1438, 229, 119, 46);
             using var badge = Field("MC", 1340, 632, 132, 154);
-            var song = IdentifyChart(FindSong(title,composer,catalog),catalog.Jackets?.Match(cover),composer,catalog);
+            var song = ReadChartName(title,composer,catalog.Jackets?.Match(cover),catalog);
             if (!song.Certain && song.Jacket?.Agrees == true && title.Height < 32)
             {
                 // A flash crossing small text can merge strokes after fade correction.
@@ -288,7 +288,7 @@ internal sealed partial class Analyzer : IDisposable
 
     readonly record struct TitleRead(Song? Song, string Label, bool Certain, Song? Printed);
 
-    internal static Song? PrintedVotes(Catalog db, IEnumerable<Reading> reads)
+    internal static Song? PrintedVotes(Catalog db, IReadOnlyList<Reading> reads)
     {
         Song? song = null;
         int votes = 0;
@@ -299,6 +299,16 @@ internal sealed partial class Analyzer : IDisposable
             song = candidate;
             votes++;
         }
+        if (song == null) return null;
+        // A clear original and a corrected reading can corroborate each other.
+        // Any exact reading of another catalog title blocks this path.
+        foreach (var read in reads)
+        {
+            if (!db.IsKnownTitle(read.Text)) continue;
+            var exact = db.Resolve(read.Text);
+            if (exact.Song?.Title != song.Title || !exact.Exact) return null;
+            if (read.Confidence >= .8) votes++;
+        }
         return votes >= 2 ? song : null;
     }
 
@@ -307,6 +317,9 @@ internal sealed partial class Analyzer : IDisposable
         var printed = hit is { Strong:true } ? text.Printed : null;
         return Identify((printed ?? text.Song, text.Label, text.Certain || printed != null),hit,db);
     }
+
+    internal Identification ReadChartName(Mat line, Mat artist, JacketMatch? hit, Catalog db) =>
+        IdentifyChart(FindSong(line,artist,db),hit,artist,db);
 
     Identification IdentifyChart(TitleRead text, JacketMatch? hit, Mat artist, Catalog db, bool online = false)
     {
@@ -381,8 +394,28 @@ internal sealed partial class Analyzer : IDisposable
             .OrderByDescending(i => matches[i].Exact).ThenByDescending(i => reads[i].Confidence).ToList();
         if (roundPanel && crop.Width >= line.Width * .88 && !matches.Any(m => m.Exact))
             prefix = RoundTitlePrefix(reads);
-        var printed = matches.Any(m => m.Exact) ? null : PrintedVotes(db,reads);
-        if (candidates.Count == 0) return new(null, reads.MaxBy(r => r.Confidence).Text, false, printed);
+        var printed = matches.All(m => m.Exact) ? null : PrintedVotes(db,reads);
+        if (candidates.Count == 0)
+        {
+            // A single Hangul syllable can be lost to the OCR model's horizontal padding.
+            // Only retry a tiny crop, with two matching reads, exact credit and a jacket.
+            if (printed == null && crop.Width <= line.Height * 1.6)
+            {
+                var first = Ko.Read(mask,invert:true,stretch:1.8);
+                if (first.Confidence >= .8 && first.Text.Trim() is [>= '가' and <= '힣'] &&
+                    db.Resolve(first.Text) is { Exact:true, Song: { } single })
+                {
+                    var second = Ko.Read(mask,stretch:1.5);
+                    using var tight = TrimInk(artist,86,Math.Max(2,artist.Height/6));
+                    var credit = Catalog.Key(single.Composer);
+                    bool Confirms(Reading r) => r.Confidence >= .85 && Catalog.Key(r.Text) == credit;
+                    if (second.Confidence >= .7 && second.Text.Trim() == first.Text.Trim() &&
+                        credit.Length >= 3 && Confirms(Ko.Read(tight)) && Confirms(Ko.Read(tight,invert:true)))
+                        printed = single;
+                }
+            }
+            return new(null, reads.MaxBy(r => r.Confidence).Text, false, printed);
+        }
         int best = candidates[0];
         var song = matches[best].Song!;
         int votes = candidates.Count(i => matches[i].Exact && matches[i].Song!.Title == song.Title && reads[i].Confidence >= .65);
@@ -393,6 +426,13 @@ internal sealed partial class Analyzer : IDisposable
         bool unique = !candidates.Any(i => matches[i].Exact && matches[i].Song!.Title != song.Title &&
             !(longTitle && reads[i].Confidence < .55 && Catalog.Key(reads[i].Text).Length <= 4));
         bool certain = unique && matches[best].Exact && reads[best].Confidence >= .80 && votes >= 2;
+        // English OCR sometimes reads an entire Korean line as the one-letter song L.
+        // Override only that weak fragment, and only with an agreeing jacket.
+        if (!unique && printed == null && song.Name.Any(c => c is >= '가' and <= '힣') &&
+            candidates.Count(i => matches[i].Exact && matches[i].Song!.Title == song.Title && reads[i].Confidence >= .9) >= 3 &&
+            candidates.All(i => !matches[i].Exact || matches[i].Song!.Title == song.Title ||
+                reads[i].Confidence < .75 && Catalog.Key(reads[i].Text) is [>= 'A' and <= 'Z']))
+            printed = song;
         return new(song, reads[best].Text, certain, printed);
     }
 

@@ -39,7 +39,7 @@ internal sealed class Catalog
     ];
     private readonly Dictionary<string, Song> aliases;
     private readonly ILookup<int, string> aliasKeys;
-    readonly Dictionary<string, Song> printedTitles;
+    readonly ILookup<string, (string Key, Song Song)> printedTitles;
     public static string Bundled => Path.Combine(AppContext.BaseDirectory, "Data", "songs.json");
     public static Catalog Load(string? file = null) => new(Format.Decode<Song[]>(File.ReadAllText(file ?? Bundled)));
     public Storage.JacketCache? Jackets { get; }
@@ -63,14 +63,31 @@ internal sealed class Catalog
             .ToDictionary(g => g.Key, g => ids[g.Single().Title]);
         aliasKeys = aliases.ToLookup(pair => pair.Value.Title, pair => pair.Key);
         // OCR alternatives are never exact matches for search, uploads or jacket-free reads.
-        printedTitles = Songs.SelectMany(song => PrintedTitle.Keys(song.Name).Select(key => (key,song)))
-            .Where(x => !names.ContainsKey(x.key) && !aliases.ContainsKey(x.key))
-            .GroupBy(x => x.key).Where(g => g.Count() == 1)
-            .ToDictionary(g => g.Key, g => g.Single().song);
+        printedTitles = Songs.SelectMany(song => PrintedTitle.Keys(song.Name)
+                .Append(Key(song.Name)).Concat(aliasKeys[song.Title]).Select(key => (Key:key, Song:song)))
+            .Where(x => x.Key.Length is >= 2 and <= 110)
+            .ToLookup(x => PrintedTitle.Shape(x.Key));
     }
     public Song? Get(int? id) => id.HasValue ? ids.GetValueOrDefault(id.Value) : null;
     public static string Key(string value) => new(value.Normalize(NormalizationForm.FormKC).ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
-    internal Song? PrintedCandidate(string text) => printedTitles.GetValueOrDefault(Key(text));
+    internal bool IsKnownTitle(string text)
+    {
+        var key = Key(text);
+        return names.ContainsKey(key) || aliases.ContainsKey(key);
+    }
+    internal Song? PrintedCandidate(string text)
+    {
+        var key = Key(text);
+        if (key.Length is < 2 or > 110 || names.ContainsKey(key) || aliases.ContainsKey(key)) return null;
+        Song? match = null;
+        foreach (var entry in printedTitles[PrintedTitle.Shape(key)])
+        {
+            if (!PrintedTitle.Compatible(entry.Key,key)) continue;
+            if (match != null && match.Title != entry.Song.Title) return null;
+            match = entry.Song;
+        }
+        return match;
+    }
     public bool Ambiguous(Song song) => names[Key(song.Name)].Length > 1;
     internal bool MatchesAlias(int? title, string key) =>
         title is int id && aliasKeys.Contains(id) && aliasKeys[id].Any(alias => alias.Contains(key));

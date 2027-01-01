@@ -11,7 +11,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>VTrack.ico</ApplicationIcon>
-    <Version>0.4.18</Version>
+    <Version>0.4.19</Version>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <Copyright>Copyright © 2026 VTrack contributors</Copyright>
     <StartupObject>VTrack.Program</StartupObject>
